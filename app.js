@@ -1,10 +1,10 @@
 const $ = (s) => document.querySelector(s);
 const state = {
-  parts: [], method:'mna', last:null, drawMode:'connect', pendingNodes:[], wirePointer:null, movePointer:null, wireDraft:null, wireHistory:[], lastPlacedPartId:null, nodePos:{}, justDragged:false, custom:true, wires:[], junctions:[]
+  parts: [], method:'mna', last:null, drawMode:'move', pendingNodes:[], wirePointer:null, movePointer:null, wireDraft:null, wireHistory:[], placement:null, nodePos:{}, justDragged:false, custom:true, wires:[], junctions:[]
 };
 const labels={R:'电阻',C:'电容',L:'电感',V:'电压源',I:'电流源',S:'开关'};
-const names={R:'R',C:'C',L:'L',V:'V',I:'I',S:'S'};
-const parameterInfo={R:{label:'电阻值',unit:'Ω',example:'1k',hint:'单位为 Ω；可输入 220、1k、4.7k'},C:{label:'电容值',unit:'F',example:'10u',hint:'单位为 F；可输入 10u、100n、1m'},L:{label:'电感值',unit:'H',example:'10m',hint:'单位为 H；可输入 10m、2u、1'},V:{label:'电压值',unit:'V',example:'5',hint:'单位为 V；电源正端由端子 a 标记'},I:{label:'电流值',unit:'A',example:'1m',hint:'单位为 A；正方向为端子 a → b'}};
+const parameterLabels = {R:'电阻值', C:'电容值', L:'电感值', V:'电压值', I:'电流值'};
+const defaultUnits = {R:'Ω', C:'μF', L:'mH', V:'V', I:'mA'};
 const unitOptions={R:[['Ω',1],['kΩ',1e3],['MΩ',1e6]],C:[['F',1],['mF',1e-3],['μF',1e-6],['nF',1e-9],['pF',1e-12]],L:[['H',1],['mH',1e-3],['μH',1e-6]],V:[['V',1],['mV',1e-3],['kV',1e3]],I:[['A',1],['mA',1e-3],['μA',1e-6]]};
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2300)}
 function parseValue(raw){const s=String(raw).trim().replace(/Ω|ohm/gi,'');const m=s.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*([tgkmunpµ]?)$/i);if(!m)return NaN;const mult={t:1e12,g:1e9,k:1e3,m:1e-3,u:1e-6,µ:1e-6,n:1e-9,p:1e-12,'':1};return Number(m[1])*mult[m[2].toLowerCase()]}
@@ -13,7 +13,7 @@ function renderParts(){
   $('#partsBody').innerHTML=state.parts.map((p,i)=>`<tr data-i="${i}"><td class="id">${p.id}</td><td><select class="type">${Object.entries(labels).map(([k,v])=>`<option value="${k}" ${p.type===k?'selected':''}>${v}</option>`).join('')}</select></td><td><input class="end node-a" value="${p.a}" aria-label="节点 a" ${state.custom?'readonly title="自定义画布中通过导线决定连接"':''}></td><td><input class="end node-b" value="${p.b}" aria-label="节点 b" ${state.custom?'readonly title="自定义画布中通过导线决定连接"':''}></td><td>${p.type==='S'?`<select class="value state"><option value="closed" ${p.state==='closed'?'selected':''}>闭合</option><option value="open" ${p.state==='open'?'selected':''}>断开</option></select>`:`<input class="value" value="${p.value}" aria-label="${labels[p.type]}参数">`}</td><td><button class="del" title="删除 ${p.id}" aria-label="删除 ${p.id}">删除</button></td></tr>`).join('');
   $('#partsBody').querySelectorAll('tr').forEach((tr,i)=>{
     const update=()=>{const p=state.parts[i];p.a=tr.querySelector('.node-a').value.trim()||'0';p.b=tr.querySelector('.node-b').value.trim()||'0';if(p.type==='S'){p.state=tr.querySelector('.state')?.value||'closed';p.value=p.state}else p.value=tr.querySelector('input.value')?.value.trim()||p.value;invalidateResults();renderCircuit()};
-    tr.querySelector('.type').addEventListener('change',e=>{const p=state.parts[i];p.type=e.target.value;p.value=p.type==='S'?'closed':$('#drawValue').value.trim()||'1k';p.state='closed';invalidateResults();renderParts();renderCircuit()});
+    tr.querySelector('.type').addEventListener('change',e=>{const p=state.parts[i];p.type=e.target.value;p.state='closed';if(p.type==='S')p.value=p.state;else if(!Number.isFinite(parseValue(p.value)))p.value='1';invalidateResults();renderParts();renderCircuit()});
     tr.querySelectorAll('input,select').forEach(el=>{if(!el.classList.contains('type'))el.addEventListener('change',update)});tr.querySelector('.del').addEventListener('click',()=>deletePart(state.parts[i].id));
   });
 }
@@ -35,11 +35,16 @@ function renderCircuit(){
   Object.entries(pos).forEach(([n,q])=>{const selected=state.pendingNodes.includes(n);html+=`<g class="node-hit ${selected?'node-selected':''}" data-node="${n}"><circle class="node-dot" cx="${q.x}" cy="${q.y}" r="7" fill="${n==='0'?'#0f9f91':'#263f5a'}"/><text x="${q.x}" y="${q.y-14}" class="node-label" text-anchor="middle">${n==='0'?'0 · GND':n}</text>${n==='0'?`<path d="M ${q.x} ${q.y+7} v6 m-11 0 h22 m-16 4 h10 m-6 4 h2" class="ground"/>`:''}</g>`});
   svg.innerHTML=html||'<text x="350" y="130" text-anchor="middle" class="node-label">点击「放置节点」开始画电路</text>';
   $('#nodeCount').textContent=`${nodes.length+1} 个节点（含参考节点）`;
-  svg.querySelectorAll('.node-hit').forEach(el=>{const n=el.dataset.node;el.addEventListener('click',e=>{e.stopPropagation();if(state.justDragged){state.justDragged=false;return}if(state.drawMode==='connect')pickNode(n)});el.addEventListener('pointerdown',e=>{if(n==='0')return;state.dragging=n;state.dragStart=[e.clientX,e.clientY];svg.setPointerCapture(e.pointerId);e.stopPropagation()})});
+  svg.querySelectorAll('.node-hit').forEach(el=>{const n=el.dataset.node;el.addEventListener('pointerdown',e=>{if(n==='0')return;state.dragging=n;state.dragStart=[e.clientX,e.clientY];svg.setPointerCapture(e.pointerId);e.stopPropagation()})});
   svg.onpointermove=e=>{if(!state.dragging)return;const pt=svgPoint(e,svg),old=pos[state.dragging];if(Math.hypot(e.clientX-state.dragStart[0],e.clientY-state.dragStart[1])>3)state.justDragged=true;pos[state.dragging]={x:Math.max(22,Math.min(678,pt.x)),y:Math.max(26,Math.min(335,pt.y))};renderCircuit()};
   svg.onpointerup=()=>{state.dragging=null};
-  svg.onclick=e=>{if(state.drawMode!=='node'||e.target.closest('.node-hit'))return;const pt=svgPoint(e,svg),existing=new Set([...state.parts.flatMap(p=>[p.a,p.b]),...Object.keys(pos)]);let i=1;while(existing.has(`n${i}`))i++;const n=`n${i}`;pos[n]={x:Math.max(25,Math.min(675,pt.x)),y:Math.max(25,Math.min(230,pt.y))};renderCircuit()};
-  const board=$('#board');board.classList.toggle('connect-mode',state.drawMode==='connect');board.classList.toggle('node-mode',state.drawMode==='node');$('#drawHint').textContent=state.drawMode==='node'?'放置节点：点击画布空白处':state.pendingNodes.length?`已选 ${state.pendingNodes[0]}，再点第二个节点`:'连元件：依次点击两个节点';
+  svg.onclick = null;
+  svg.onpointercancel = () => { state.dragging = null; };
+  const board = $('#board');
+  board.classList.remove('connect-mode','node-mode');
+  $('#drawType').classList.remove('tool-active');
+  $('#drawToolbar').querySelectorAll('.primary').forEach(button => button.classList.remove('primary'));
+  $('#drawHint').textContent = '示例电路已载入，可以直接运行分析';
 }
 const wireDirections = [{x:1,y:0}, {x:0,y:1}, {x:-1,y:0}, {x:0,y:-1}];
 
@@ -68,7 +73,8 @@ function renderCustomCircuit(){
     html += `<path d="${wirePolyline(state.wireDraft.corners)}" class="wire custom-wire wire-draft-fixed"/>`;
     html += `<path class="wire-preview wire-draft-preview"/><circle cx="${pos.x}" cy="${pos.y}" r="5" class="wire-draft-point"/>`;
   }
-  state.parts.forEach(p=>{if(!Number.isFinite(p.x)){p.x=350;p.y=130}const x=p.x,y=p.y,rot=p.rotation||0;html+=`<g transform="rotate(${rot} ${x} ${y})">`;let symbol='';
+  const visibleParts = state.placement ? [...state.parts, state.placement] : state.parts;
+  visibleParts.forEach(p=>{if(!Number.isFinite(p.x)){p.x=350;p.y=130}const x=p.x,y=p.y,rot=p.rotation||0;html+=`<g${p===state.placement?' class="part-placement"':''} transform="rotate(${rot} ${x} ${y})">`;let symbol='';
     if(p.type==='R'){const pts=[];for(let k=0;k<=8;k++){const xx=x-23+k*5.75,yy=y+(k===0||k===8?0:(k%2?-7:7));pts.push(`${xx},${yy}`)}symbol=`<polyline points="${pts.join(' ')}" class="comp-symbol"/>`;html+=`<line x1="${x-44}" y1="${y}" x2="${x-23}" y2="${y}" class="wire"/><line x1="${x+23}" y1="${y}" x2="${x+44}" y2="${y}" class="wire"/>`}
     else if(p.type==='C'){symbol=`<line x1="${x-5}" y1="${y-9}" x2="${x-5}" y2="${y+9}" class="comp-symbol"/><line x1="${x+5}" y1="${y-9}" x2="${x+5}" y2="${y+9}" class="comp-symbol"/>`;html+=`<line x1="${x-44}" y1="${y}" x2="${x-5}" y2="${y}" class="wire"/><line x1="${x+5}" y1="${y}" x2="${x+44}" y2="${y}" class="wire"/>`}
     else if(p.type==='L'){symbol=`<path d="M ${x-22} ${y} a 5 7 0 0 1 10 0 a 5 7 0 0 1 10 0 a 5 7 0 0 1 10 0 a 5 7 0 0 1 10 0" class="comp-symbol" fill="none"/>`;html+=`<line x1="${x-44}" y1="${y}" x2="${x-22}" y2="${y}" class="wire"/><line x1="${x+18}" y1="${y}" x2="${x+44}" y2="${y}" class="wire"/>`}
@@ -77,7 +83,10 @@ function renderCustomCircuit(){
     html+=`${symbol}${p.type==='V'?`<text x="${x-44}" y="${y-12}" transform="rotate(${-rot} ${x-44} ${y-12})" class="polarity-positive" text-anchor="middle">+</text><text x="${x+44}" y="${y-12}" transform="rotate(${-rot} ${x+44} ${y-12})" class="polarity-negative" text-anchor="middle">−</text>`:''}<text x="${x}" y="${y-21}" transform="rotate(${-rot} ${x} ${y-21})" class="node-label" text-anchor="middle">${p.id}</text><text x="${x}" y="${y+25}" transform="rotate(${-rot} ${x} ${y+25})" class="node-label" text-anchor="middle">${displayPartValue(p)}</text><g class="part-hit" data-part="${p.id}"><rect x="${x-29}" y="${y-18}" width="58" height="36" fill="transparent"/></g><circle cx="${x-44}" cy="${y}" r="9" fill="${state.pendingNodes.includes(p.a)?'#f59e0b':'#fff'}" stroke="#0f9f91" stroke-width="2" class="point-hit" data-point="${p.a}"/><circle cx="${x+44}" cy="${y}" r="9" fill="${state.pendingNodes.includes(p.b)?'#f59e0b':'#fff'}" stroke="#0f9f91" stroke-width="2" class="point-hit" data-point="${p.b}"/><text x="${x-44}" y="${y+22}" transform="rotate(${-rot} ${x-44} ${y+22})" class="node-label" text-anchor="middle">a</text><text x="${x+44}" y="${y+22}" transform="rotate(${-rot} ${x+44} ${y+22})" class="node-label" text-anchor="middle">b</text></g>`;
   });
   state.junctions.forEach(j=>{html+=`<g class="junction-hit" data-junction="${j.id}"><circle cx="${j.x}" cy="${j.y}" r="${j.id==='0'?6:5}" fill="#0f9f91" stroke="white" stroke-width="2"/><text x="${j.x}" y="${j.y-12}" class="node-label" text-anchor="middle">${j.id==='0'?'GND':j.id}</text>${j.id==='0'?`<path d="M ${j.x} ${j.y+6} v6 m-10 0 h20 m-14 4 h8 m-5 4 h2" class="ground"/>`:''}</g>`});
-  if(!state.parts.length&&!state.junctions.length)html='<text x="350" y="130" text-anchor="middle" class="node-label">选择工具，点击画布开始绘图</text>';
+  if (!visibleParts.length && !state.junctions.length) {
+    const {x, y, width, height} = svg.viewBox.baseVal;
+    html = `<text x="${x + width / 2}" y="${y + height / 2}" text-anchor="middle" class="node-label">选择器件，再点画布放置</text>`;
+  }
   svg.innerHTML=html;$('#nodeCount').textContent=`${state.parts.length} 个元件 · ${state.wires.length} 段导线`;
   svg.onpointerdown = e => beginCanvasPointer(e, svg);
   svg.onpointermove = e => moveCanvasPointer(e, svg);
@@ -89,16 +98,17 @@ function renderCustomCircuit(){
   board.classList.toggle('connect-mode', state.drawMode === 'wire');
   board.classList.toggle('node-mode', ['place', 'junction', 'ground'].includes(state.drawMode));
   const hints = {
-    place: '点击空白处放置器件',
+    place: '点画布放置' + labels[$('#drawType').value] + '，再设置参数',
     wire: state.wireDraft ? '点空白固定这一段，再转 90° 继续画。点目标接上，Esc 取消' : '点端子开始接线，也可以拖到目标端子',
     junction: '点击画布放置分支接点',
     ground: '点击画布放置或移动 GND',
-    move: '拖动器件或接点。拖端子可接线',
+    move: state.parts.length ? '拖动器件或接点。拖端子可接线' : '选择器件，再点画布放置',
     rotate: '点击器件旋转 90°',
     delete: '点击器件或接点删除，相关导线也会移除'
   };
   $('#drawHint').textContent = hints[state.drawMode] || '选择一个绘图工具';
-  [['placeMode','place'],['wireMode','wire'],['junctionMode','junction'],['groundMode','ground'],['moveMode','move'],['rotateMode','rotate'],['deleteMode','delete']].forEach(([id,mode])=>document.getElementById(id).classList.toggle('primary',state.drawMode===mode));
+  $('#drawType').classList.toggle('tool-active', state.drawMode === 'place');
+  [['wireMode','wire'],['junctionMode','junction'],['groundMode','ground'],['moveMode','move'],['rotateMode','rotate'],['deleteMode','delete']].forEach(([id,mode])=>document.getElementById(id).classList.toggle('primary',state.drawMode===mode));
   drawWirePreview(svg);
 }
 function handleCanvasClick(event, svg) {
@@ -119,24 +129,12 @@ function handleCanvasClick(event, svg) {
   const point = svgPoint(event, svg);
   if (state.drawMode === 'place') {
     const type = $('#drawType').value;
-    const value = getPlacementValue(type);
-    if (value === null) return;
+    if (!type || state.placement) return;
     const id = nextPartId(type);
-    state.parts.push({
-      id, type, a:id + '.a', b:id + '.b', value, state:type === 'S' ? value : 'open',
+    openPlacementDialog({
+      id, type, a:id + '.a', b:id + '.b', value:'', state:'open',
       x:clampCanvas(point.x, 'x', 60), y:clampCanvas(point.y, 'y', 40)
     });
-    invalidateResults();
-    state.lastPlacedPartId = id;
-    state.drawMode = 'move';
-    renderParts();
-    renderCustomCircuit();
-    requestAnimationFrame(() => {
-      const field = type === 'S' ? $('#drawState') : $('#drawValue');
-      field.focus();
-      if (type !== 'S') field.select();
-    });
-    toast('器件已放置；可直接输入或点击修改参数');
   } else if (state.drawMode === 'ground') {
     const position = {x:clampCanvas(point.x, 'x', 20), y:clampCanvas(point.y, 'y', 20)};
     const ground = state.junctions.find(j => j.id === '0');
@@ -493,9 +491,72 @@ function wireGeometry(wire) {
   return distinctWirePoints(points);
 }
 
-function updateParameterPrompt(){const type=$('#drawType').value,isSwitch=type==='S',info=parameterInfo[type];$('#drawParamWrap').hidden=isSwitch;$('#drawStateWrap').hidden=!isSwitch;if(isSwitch)return;$('#paramLabel').innerHTML=`${info.label} <b>* 必填</b>`;const unit=$('#drawUnit');unit.innerHTML=unitOptions[type].map(([label])=>`<option value="${label}">${label}</option>`).join('');$('#paramHint').textContent='填写纯数字，再选择对应单位。';$('#drawValue').placeholder='数值';$('#drawValue').setAttribute('aria-label',`${info.label}数值，必填`)}
-function getPlacementValue(type){if(type==='S')return $('#drawState').value;const input=$('#drawValue'),raw=input.value.trim(),num=Number(raw),unit=$('#drawUnit').value,scale=unitOptions[type].find(x=>x[0]===unit)?.[1]||1;if(!raw){toast(`请先填写${parameterInfo[type].label}`);input.focus();return null}if(!Number.isFinite(num)||(['R','C','L'].includes(type)&&num<=0)){toast(`${parameterInfo[type].label}请输入有效数字${['R','C','L'].includes(type)?'且必须大于 0':''}`);input.focus();return null}return String(num*scale)}
-function updateLastPlacedValue(){const p=state.parts.find(x=>x.id===state.lastPlacedPartId);if(!p)return;const value=getPlacementValue(p.type);if(value===null)return;p.value=value;if(p.type==='S')p.state=value;invalidateResults();renderParts();renderCircuit()}
+function openPlacementDialog(part) {
+  const dialog = $('#placementDialog');
+  const isSwitch = part.type === 'S';
+  const input = $('#placementValue');
+  const unit = $('#placementUnit');
+
+  state.placement = part;
+  $('#placementTitle').textContent = part.id + ' · ' + labels[part.type];
+  $('#placementValueFields').hidden = isSwitch;
+  $('#placementSwitchFields').hidden = !isSwitch;
+  $('#placementError').hidden = true;
+  input.value = '';
+  input.disabled = isSwitch;
+  unit.disabled = isSwitch;
+  if (isSwitch) {
+    $('#placementSwitch').value = 'open';
+  } else {
+    $('#placementValueLabel').textContent = parameterLabels[part.type];
+    const options = unitOptions[part.type].map(([name]) => new Option(name, name));
+    unit.replaceChildren(...options);
+    unit.value = defaultUnits[part.type];
+  }
+  renderCustomCircuit();
+  dialog.showModal();
+  (isSwitch ? $('#placementSwitch') : input).focus();
+}
+
+function closePlacementDialog(save) {
+  const part = state.placement;
+  if (!part) return;
+  state.placement = null;
+  $('#placementDialog').close();
+  $('#drawType').value = '';
+  state.drawMode = 'move';
+  if (save) {
+    state.parts.push(part);
+    invalidateResults();
+    renderParts();
+  }
+  renderCustomCircuit();
+}
+
+function confirmPlacement(event) {
+  event.preventDefault();
+  const part = state.placement;
+  if (!part) return;
+  if (part.type === 'S') {
+    part.state = $('#placementSwitch').value;
+    part.value = part.state;
+  } else {
+    const input = $('#placementValue');
+    const number = input.valueAsNumber;
+    const scale = unitOptions[part.type].find(([unit]) => unit === $('#placementUnit').value)?.[1];
+    const amount = number * scale;
+    const positive = ['R', 'C', 'L'].includes(part.type);
+    if (!Number.isFinite(amount) || (positive && amount <= 0)) {
+      const error = $('#placementError');
+      error.textContent = positive ? '请输入大于 0 的有效数值。' : '请输入有效数值。';
+      error.hidden = false;
+      input.focus();
+      return;
+    }
+    part.value = String(amount);
+  }
+  closePlacementDialog(true);
+}
 function displayPartValue(p){if(p.type==='S')return p.state;const choices=unitOptions[p.type]||[],n=Number(p.value);if(!Number.isFinite(n)||!n)return p.value;const unit=choices.find(([,scale])=>Math.abs(n/scale)>=1&&Math.abs(n/scale)<1000)||choices[choices.length-1];return unit?`${Number((n/unit[1]).toPrecision(4))} ${unit[0]}`:p.value}
 function invalidateResults(){state.last=null;$('#solveStatus').textContent='待重新分析';$('#unknownCount').textContent='—';$('#equationBox').textContent='电路已修改，运行分析以生成矩阵方程。';$('#resultBox').innerHTML='<div class="empty">运行分析后显示节点电压与支路电流</div>';$('#stepsBox').innerHTML='<div class="empty">完成一次分析后显示逐步推导。</div>';$('#wavePlot').className='empty';$('#wavePlot').textContent='运行分析后绘制节点电压波形';$('#plotCaption').textContent='时域显示'}
 function clearWireDraft() {
@@ -528,12 +589,11 @@ function undoWire() {
   invalidateResults();
   renderCircuit();
 }
-function startNewCircuit(){clearWireDraft();state.movePointer=null;state.wireHistory=[];state.custom=true;state.parts=[];state.wires=[];state.junctions=[{id:'0',x:450,y:310}];state.pendingNodes=[];state.last=null;state.drawMode='place';$('#solveStatus').textContent='等待运行';$('#unknownCount').textContent='—';$('#equationBox').textContent='点击「运行分析」生成矩阵方程 Ax = z。';$('#resultBox').innerHTML='<div class="empty">画好电路并运行分析后显示结果</div>';$('#stepsBox').innerHTML='<div class="empty">完成一次分析后显示逐步推导。</div>';renderParts();renderCustomCircuit()}
+function startNewCircuit(){clearWireDraft();state.movePointer=null;state.wireHistory=[];state.custom=true;state.parts=[];state.wires=[];state.junctions=[{id:'0',x:450,y:310}];state.pendingNodes=[];state.last=null;state.drawMode='move';$('#drawType').value='';$('#solveStatus').textContent='等待运行';$('#unknownCount').textContent='—';$('#equationBox').textContent='点击「运行分析」生成矩阵方程 Ax = z。';$('#resultBox').innerHTML='<div class="empty">画好电路并运行分析后显示结果</div>';$('#stepsBox').innerHTML='<div class="empty">完成一次分析后显示逐步推导。</div>';renderParts();renderCustomCircuit()}
 function svgPoint(e,svg){const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());return {x:q.x,y:q.y}}
-function pickNode(n){if(state.pendingNodes.length&&state.pendingNodes[0]===n){toast('请选择另一个节点');return}state.pendingNodes.push(n);if(state.pendingNodes.length<2){renderCircuit();return}const [a,b]=state.pendingNodes;state.pendingNodes=[];const type=$('#drawType').value,value=type==='S'?'closed':($('#drawValue').value.trim()||'1k');const idx=state.parts.filter(p=>p.type===type).reduce((m,p)=>Math.max(m,Number(p.id.slice(1))||0),0)+1;state.parts.push({id:`${type}${idx}`,type,a,b,value,state:'closed'});state.last=null;renderParts();renderCircuit();toast(`${type}${idx} 已连接 ${a} 与 ${b}`)}
-function setCustomMode(mode) {
+function setCustomMode(mode, type = '') {
   if (!state.custom) startNewCircuit();
-  state.lastPlacedPartId = null;
+  $('#drawType').value = type;
   clearWireDraft();
   state.movePointer = null;
   state.drawMode = mode;
@@ -607,14 +667,25 @@ function runAnalysis(){
 function renderEquation(){const {A,z,x,unknowns}=state.last,n=A.length;const rows=A.map((r,i)=>`[ ${r.map(fmt).map(s=>s.padStart(9)).join(' ')} ]  [${unknowns[i]}] = ${fmt(z[i])}`).join('\n');const vector=x.map((v,i)=>`${unknowns[i].padEnd(9)} = ${fmt(v)}`).join('\n');$('#equationBox').innerHTML=`先把电路写成「系数 × 未知数 = 已知数」。A 是系数表，x 是要找的电压和电流，z 是电源提供的数值。\n\n<span class="accent">方程组：A × x = z</span>\n${rows}\n\n<span class="accent">计算结果：</span>\n${vector}`}
 function renderResult(){const {x,nodes,vs,parts}=state.last;let rows=nodes.map((n,i)=>[`V(${n})`,`<b>${fmt(x[i])}</b> V`]);vs.forEach((p,k)=>rows.push([`I(${p.id})`,`<b>${fmt(x[nodes.length+k])}</b> A`]));const voltage=n=>n==='0'?0:(nodes.includes(n)?x[nodes.indexOf(n)]:null),branchRows=parts.map(p=>{const va=voltage(p.a),vb=voltage(p.b),v=va===null||vb===null?null:va-vb;let current=null,relation='';if(p.type==='R'){current=v===null?null:v/parseValue(p.value);relation=`I=V/R，R=${fmt(parseValue(p.value))} Ω`}else if(p.type==='I'){current=parseValue(p.value);relation='独立电流源，方向 a → b'}else if(p.type==='V'){const k=vs.findIndex(q=>q.id===p.id);current=k<0?null:x[nodes.length+k];relation='理想电压源支路电流，正方向 a → b'}else if(p.type==='L'||p.type==='S'){relation='直流等效为理想短路；支路电流未单独求解'}const power=v===null||current===null?null:v*current;return `<tr><td>${p.id}（${labels[p.type]}）</td><td>${v===null?'—':`${fmt(v)} V`}</td><td>${current===null?'—':`${fmt(current)} A`}</td><td>${power===null?'—':`${fmt(power)} W`}</td><td>${relation}</td></tr>`});$('#resultBox').innerHTML=`<table class="result-table"><thead><tr><th>变量</th><th style="text-align:right">数值</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</tbody></table><h3 class="analysis-subtitle">元件支路量（a → b）</h3><div class="table-wrap"><table class="result-table"><thead><tr><th>元件</th><th>电压 Vab</th><th>电流 Iab</th><th>吸收功率</th><th>计算关系</th></tr></thead><tbody>${branchRows.join('')}</tbody></table></div><p class="note">电压、电流按 a → b 参考方向；正功率表示元件吸收功率，负功率表示元件向电路供能。理想短路支路电流未由当前求解器单独计算。</p>`}
 function renderSteps(){const {terms,pivots,x,unknowns,floatingReference}=state.last;const items=[{label:'先看电路要找什么',description:`未知数一共 ${unknowns.length} 个：${unknowns.join('、')||'无'}。V 表示电压，I 表示电流。`,lines:[floatingReference?`没有接地，暂把节点 ${floatingReference} 当作 0 V 起点。`:'有接地时，以 GND（节点 0）作为 0 V 起点。','直流下：电容当作断开，电感和闭合开关当作导线。']},...terms.map(t=>({label:`${t.label} 怎么参与计算`,description:t.description,lines:t.lines})),{label:'把电路变成方程',description:'每个节点的流入电流和流出电流相等；电源还会提供电压或电流条件。把这些关系排成一张系数表。',lines:[`A × x = z；本例有 ${state.last.A.length} 条方程。`,`A 是系数，x 是要求的电压/电流，z 是电源给定值。`]}, {label:'解方程并检查结果',description:'计算机用高斯消元逐步整理方程：先消去同一未知量，再解出剩余未知量。',lines:[`整理了 ${pivots.length} 步。`,`结果：${x.map((v,i)=>`${unknowns[i]} = ${fmt(v)}`).join('；')}`]}];$('#stepsBox').innerHTML=items.map((s,i)=>`<div class="step"><div class="step-n">${i+1}</div><div><h3>${s.label}</h3><p>${s.description}<br>${s.lines.map(l=>`<code>${l}</code>`).join('<br>')}</p></div></div>`).join('')}
-function addPart(){const type=$('#newType').value,id=nextPartId(type),value=type==='S'?'open':$('#newValue').value.trim()||'1k';if(state.custom)state.parts.push({id,type,a:`${id}.a`,b:`${id}.b`,value,state:'open',x:350,y:130});else state.parts.push({id,type,a:'n1',b:'0',value,state:'open'});invalidateResults();renderParts();renderCircuit()}
-function reset(){clearWireDraft();state.movePointer=null;state.wireHistory=[];state.parts=[{id:'V1',type:'V',a:'n1',b:'0',value:'12',state:'closed'},{id:'R1',type:'R',a:'n1',b:'n2',value:'1k',state:'closed'},{id:'R2',type:'R',a:'n2',b:'0',value:'2k',state:'closed'},{id:'R3',type:'R',a:'n2',b:'0',value:'3k',state:'closed'},{id:'S1',type:'S',a:'n1',b:'n2',value:'open',state:'open'}];state.nodePos={n1:{x:160,y:82},n2:{x:495,y:82},'0':{x:325,y:218}};state.wires=[];state.junctions=[];state.custom=false;state.drawMode='connect';state.pendingNodes=[];state.last=null;$('#analysisType').value='dc';renderParts();renderCircuit();$('#solveStatus').textContent='等待运行';$('#unknownCount').textContent='—';$('#equationBox').textContent='点击「运行分析」生成矩阵方程 Ax = z。';$('#resultBox').innerHTML='<div class="empty">运行分析后显示节点电压与支路电流</div>';$('#stepsBox').innerHTML='<div class="empty">完成一次分析后，这里会逐步解释每个元件如何写入矩阵。</div>'}
-$('#addBtn').addEventListener('click',addPart);$('#solveBtn').addEventListener('click',runAnalysis);$('#resetBtn').addEventListener('click',reset);$('#showDc').addEventListener('click',()=>$('#equationBox').scrollIntoView({behavior:'smooth',block:'center'}));$('#showExamples').addEventListener('click',()=>toast('点击右上方“恢复示例”载入预设分压电路。'));$('#showAbout').addEventListener('click',()=>toast('输入节点名并设置元件值，点击运行分析查看 MNA 组装过程。'));
-$('#placeMode').addEventListener('click',()=>setCustomMode('place'));$('#wireMode').addEventListener('click',()=>setCustomMode('wire'));$('#junctionMode').addEventListener('click',()=>setCustomMode('junction'));$('#groundMode').addEventListener('click',()=>setCustomMode('ground'));$('#moveMode').addEventListener('click',()=>setCustomMode('move'));$('#rotateMode').addEventListener('click',()=>setCustomMode('rotate'));$('#deleteMode').addEventListener('click',setDeleteMode);$('#undoWire').addEventListener('click',undoWire);$('#newCircuit').addEventListener('click',startNewCircuit);
+function reset(){clearWireDraft();state.movePointer=null;state.wireHistory=[];state.parts=[{id:'V1',type:'V',a:'n1',b:'0',value:'12',state:'closed'},{id:'R1',type:'R',a:'n1',b:'n2',value:'1k',state:'closed'},{id:'R2',type:'R',a:'n2',b:'0',value:'2k',state:'closed'},{id:'R3',type:'R',a:'n2',b:'0',value:'3k',state:'closed'},{id:'S1',type:'S',a:'n1',b:'n2',value:'open',state:'open'}];state.nodePos={n1:{x:160,y:82},n2:{x:495,y:82},'0':{x:325,y:218}};state.wires=[];state.junctions=[];state.custom=false;$('#drawType').value='';state.drawMode='move';state.pendingNodes=[];state.last=null;$('#analysisType').value='dc';$('#analysisType').dispatchEvent(new Event('change'));renderParts();renderCircuit();$('#solveStatus').textContent='等待运行';$('#unknownCount').textContent='—';$('#equationBox').textContent='点击「运行分析」生成矩阵方程 Ax = z。';$('#resultBox').innerHTML='<div class="empty">运行分析后显示节点电压与支路电流</div>';$('#stepsBox').innerHTML='<div class="empty">完成一次分析后，这里会逐步解释每个元件如何写入矩阵。</div>'}
+$('#solveBtn').addEventListener('click',runAnalysis);
+$('#resetBtn').addEventListener('click',reset);
+$('#wireMode').addEventListener('click',()=>setCustomMode('wire'));$('#junctionMode').addEventListener('click',()=>setCustomMode('junction'));$('#groundMode').addEventListener('click',()=>setCustomMode('ground'));$('#moveMode').addEventListener('click',()=>setCustomMode('move'));$('#rotateMode').addEventListener('click',()=>setCustomMode('rotate'));$('#deleteMode').addEventListener('click',setDeleteMode);$('#undoWire').addEventListener('click',undoWire);$('#newCircuit').addEventListener('click',startNewCircuit);
 $('#expandCanvas').addEventListener('click',openCanvas);$('#closeCanvas').addEventListener('click',closeCanvas);
-$('#drawType').addEventListener('change',()=>{state.lastPlacedPartId=null;updateParameterPrompt()});$('#drawValue').addEventListener('change',updateLastPlacedValue);$('#drawUnit').addEventListener('change',updateLastPlacedValue);$('#drawState').addEventListener('change',updateLastPlacedValue);
+$('#drawType').addEventListener('change', event => {
+  const type = event.currentTarget.value;
+  if (!type && !state.custom) return;
+  setCustomMode(type ? 'place' : 'move', type);
+});
+$('#placementForm').addEventListener('submit', confirmPlacement);
+$('#placementValue').addEventListener('input', () => { $('#placementError').hidden = true; });
+$('#cancelPlacement').addEventListener('click', () => closePlacementDialog(false));
+$('#placementDialog').addEventListener('cancel', event => {
+  event.preventDefault();
+  closePlacementDialog(false);
+});
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape') return;
+  if (event.key !== 'Escape' || $('#placementDialog').open) return;
   if (state.wireDraft || state.wirePointer || state.pendingNodes.length) {
     clearWireDraft();
     state.pendingNodes = [];
@@ -625,5 +696,6 @@ document.addEventListener('keydown', event => {
 });
 document.querySelectorAll('.analysis-tabs button').forEach(btn=>btn.addEventListener('click',()=>{document.querySelectorAll('.analysis-tabs button').forEach(x=>x.classList.remove('active'));btn.classList.add('active');state.method=btn.dataset.method;$('#analysisHint').textContent=state.method==='mna'?'当前求解器使用改进节点法。直流时电容开路、电感视为短路；开关按当前状态处理。':`${btn.textContent}用于展示方法对比入口；当前计算内核统一采用 MNA。`}));
 $('#analysisType').addEventListener('change',e=>{$('#acControls').hidden=e.target.value!=='ac';$('#analysisHint').textContent=e.target.value==='dc'?'直流时电容开路、电感视为短路；开关按当前状态处理。':`交流分析使用复数 MNA，按峰值相量计算；电容和电感按频率换算复导纳。`;if(state.last)invalidateResults()});
-updateParameterPrompt();renderParts();renderCircuit();
+renderParts();
+renderCircuit();
 
