@@ -99,7 +99,7 @@ function renderCustomCircuit(){
   board.classList.toggle('node-mode', ['place', 'junction', 'ground'].includes(state.drawMode));
   const hints = {
     place: '点画布放置' + labels[$('#drawType').value] + '，再设置参数',
-    wire: state.wireDraft ? '点空白固定这一段，再转 90° 继续画。点目标接上，Esc 取消' : '点端子开始接线，也可以拖到目标端子',
+    wire: state.wireDraft ? '点空白固定这一段，再转 90° 继续画。点目标接上，Esc 取消' : '点端子起线，首段可朝上、下、左、右',
     junction: '点击画布放置分支接点',
     ground: '点击画布放置或移动 GND',
     move: state.parts.length ? '拖动器件或接点。拖端子可接线' : '选择器件，再点画布放置',
@@ -301,20 +301,20 @@ function sameWireContact(a, b) {
 }
 
 function startWireDraft(origin, pointerType) {
-  state.wireDraft = {
-    origin, corners:[origin.pos], cursor:origin.pos, pointerType,
-    initialDirection:endpointDirection(origin.id)
-  };
+  state.wireDraft = {origin, corners:[origin.pos], cursor:origin.pos, pointerType};
   renderCustomCircuit();
 }
 
 function draftWireDirection(draft, toward) {
-  const segmentCount = draft.corners.length - 1;
-  if (segmentCount === 0) return draft.initialDirection;
-  const corner = draft.corners[segmentCount];
-  const axis = (draft.initialDirection + segmentCount) % 2;
-  const distance = axis === 0 ? toward.x - corner.x : toward.y - corner.y;
-  return distance < 0 ? axis + 2 : axis;
+  const last = draft.corners.length - 1;
+  const corner = draft.corners[last];
+  const previous = draft.corners[last - 1];
+  const dx = toward.x - corner.x;
+  const dy = toward.y - corner.y;
+  // Pick the stronger axis for the first segment, then turn at each fixed corner.
+  const horizontal = previous ? previous.x === corner.x : Math.abs(dx) >= Math.abs(dy);
+  if (horizontal) return dx < 0 ? 2 : 0;
+  return dy < 0 ? 3 : 1;
 }
 
 function draftWireSegment(draft) {
@@ -380,7 +380,7 @@ function finishWireDraft(target) {
   const a = origin.id || splitWireAt(origin, edit);
   const b = target.id || splitWireAt(target, edit);
   const wire = {a, b, points};
-  if (corners.length === 1) wire.direction = draft.initialDirection;
+  if (corners.length === 1) wire.direction = draftWireDirection(draft, target.pos);
   state.wires.push(wire);
   edit.added.push(wire);
   state.wireHistory.push(edit);

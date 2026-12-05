@@ -57,7 +57,7 @@
       </header>
       <div class="grid">
         <section class="stack">
-          <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">1</span><h2>自定义电路画布</h2></div></div><div class="card-body"><div id="toolbarHome"></div><div class="draw-toolbar" id="drawToolbar"><select id="drawType" aria-label="器件类型"><option value="">＋ 选择器件</option><option value="R">电阻 R</option><option value="C">电容 C</option><option value="L">电感 L</option><option value="V">电压源 V</option><option value="I">电流源 I</option><option value="S">开关 S</option></select><button class="btn" id="wireMode">连导线</button><button class="btn" id="junctionMode">● 接点</button><button class="btn" id="groundMode">⏚ GND</button><button class="btn" id="moveMode">↖ 移动</button><button class="btn" id="rotateMode">⟳ 旋转</button><button class="btn" id="deleteMode">⌫ 删除</button><button class="btn" id="undoWire">撤销导线</button><button class="btn" id="newCircuit">新建电路</button><span class="draw-hint" id="drawHint">选择工具开始绘制</span></div><div class="canvas-actions"><button class="btn" id="expandCanvas">⛶ 放大画布</button></div><div id="canvasHome"></div><div class="circuit-board" id="board"><svg id="circuitSvg" viewBox="0 0 900 360" role="img" aria-label="自定义电路画布"></svg></div><div class="circuit-caption"><span>选“连导线”后点起始端子。每点一次空白就固定当前直线，下一段转 90°。点目标端子或导线接上。</span><span id="nodeCount">—</span></div></div></div>
+          <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">1</span><h2>自定义电路画布</h2></div></div><div class="card-body"><div id="toolbarHome"></div><div class="draw-toolbar" id="drawToolbar"><select id="drawType" aria-label="器件类型"><option value="">＋ 选择器件</option><option value="R">电阻 R</option><option value="C">电容 C</option><option value="L">电感 L</option><option value="V">电压源 V</option><option value="I">电流源 I</option><option value="S">开关 S</option></select><button class="btn" id="wireMode">连导线</button><button class="btn" id="junctionMode">● 接点</button><button class="btn" id="groundMode">⏚ GND</button><button class="btn" id="moveMode">↖ 移动</button><button class="btn" id="rotateMode">⟳ 旋转</button><button class="btn" id="deleteMode">⌫ 删除</button><button class="btn" id="undoWire">撤销导线</button><button class="btn" id="newCircuit">新建电路</button><span class="draw-hint" id="drawHint">选择工具开始绘制</span></div><div class="canvas-actions"><button class="btn" id="expandCanvas">⛶ 放大画布</button></div><div id="canvasHome"></div><div class="circuit-board" id="board"><svg id="circuitSvg" viewBox="0 0 900 360" role="img" aria-label="自定义电路画布"></svg></div><div class="circuit-caption"><span>点起始端子后，首段可朝上、下、左、右。点空白固定一段，再转 90°。点目标端子或导线接上。</span><span id="nodeCount">—</span></div></div></div>
           <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">2</span><h2>元件与连接</h2></div><small>可直接编辑参数与节点</small></div><div class="card-body"><div class="table-wrap"><table class="parts"><thead><tr><th>元件</th><th>类型</th><th>节点 a</th><th>节点 b</th><th>参数 / 状态</th><th></th></tr></thead><tbody id="partsBody"></tbody></table></div></div></div>
         </section>
         <section class="stack">
@@ -95,6 +95,6 @@
     </div>
   </form>
 </dialog>
-<script src="app.js?v=placement-dialog-1"></script>
+<script src="app.js?v=wire-four-directions-1"></script>
 </body></html>
 
