@@ -65,6 +65,7 @@ function renderCustomCircuit(){
   });
   if (state.wireDraft) {
     const {pos} = state.wireDraft.origin;
+    html += `<path d="${wirePolyline(state.wireDraft.corners)}" class="wire custom-wire wire-draft-fixed"/>`;
     html += `<path class="wire-preview wire-draft-preview"/><circle cx="${pos.x}" cy="${pos.y}" r="5" class="wire-draft-point"/>`;
   }
   state.parts.forEach(p=>{if(!Number.isFinite(p.x)){p.x=350;p.y=130}const x=p.x,y=p.y,rot=p.rotation||0;html+=`<g transform="rotate(${rot} ${x} ${y})">`;let symbol='';
@@ -89,7 +90,7 @@ function renderCustomCircuit(){
   board.classList.toggle('node-mode', ['place', 'junction', 'ground'].includes(state.drawMode));
   const hints = {
     place: '点击空白处放置器件',
-    wire: state.wireDraft ? '点空白转 90°，点另一个端子接上，Esc 取消' : '点端子开始接线，也可以拖到目标端子',
+    wire: state.wireDraft ? '点空白固定这一段，再转 90° 继续画。点目标接上，Esc 取消' : '点端子开始接线，也可以拖到目标端子',
     junction: '点击画布放置分支接点',
     ground: '点击画布放置或移动 GND',
     move: '拖动器件或接点。拖端子可接线',
@@ -245,8 +246,7 @@ function endCanvasPointer(event, svg) {
   }
   state.wireDraft.cursor = point;
   state.wireDraft.pointerType = event.pointerType;
-  state.wireDraft.direction = (state.wireDraft.direction + 1) % 4;
-  drawWirePreview(svg);
+  fixWireSegment(state.wireDraft, svg);
 }
 
 function cancelCanvasPointer(event) {
@@ -304,9 +304,40 @@ function sameWireContact(a, b) {
 
 function startWireDraft(origin, pointerType) {
   state.wireDraft = {
-    origin, cursor:origin.pos, pointerType, direction:endpointDirection(origin.id)
+    origin, corners:[origin.pos], cursor:origin.pos, pointerType,
+    initialDirection:endpointDirection(origin.id)
   };
   renderCustomCircuit();
+}
+
+function draftWireDirection(draft, toward) {
+  const segmentCount = draft.corners.length - 1;
+  if (segmentCount === 0) return draft.initialDirection;
+  const corner = draft.corners[segmentCount];
+  const axis = (draft.initialDirection + segmentCount) % 2;
+  const distance = axis === 0 ? toward.x - corner.x : toward.y - corner.y;
+  return distance < 0 ? axis + 2 : axis;
+}
+
+function draftWireSegment(draft) {
+  const start = draft.corners[draft.corners.length - 1];
+  const direction = wireDirections[draftWireDirection(draft, draft.cursor)];
+  const length = Math.max(0, (draft.cursor.x - start.x) * direction.x + (draft.cursor.y - start.y) * direction.y);
+  return [start, {x:start.x + length * direction.x, y:start.y + length * direction.y}];
+}
+
+function fixWireSegment(draft, svg) {
+  const [start, end] = draftWireSegment(draft);
+  if (start.x !== end.x || start.y !== end.y) {
+    draft.corners.push(end);
+    svg.querySelector('.wire-draft-fixed')?.setAttribute('d', wirePolyline(draft.corners));
+  }
+  drawWirePreview(svg);
+}
+
+function routeToWireTarget(draft, target) {
+  const corner = draft.corners[draft.corners.length - 1];
+  return routeWire(corner, target.pos, draftWireDirection(draft, target.pos), target.id);
 }
 
 function drawWirePreview(svg) {
@@ -314,13 +345,7 @@ function drawWirePreview(svg) {
   if (!draft) return;
   const hit = wireContact(draft.cursor, svg, draft.pointerType);
   const target = hit && !sameWireContact(draft.origin, hit) ? hit : null;
-  const end = target?.pos || draft.cursor;
-  const points = routeWire(draft.origin.pos, end, draft.direction, target?.id);
-  if (points.length === 1) {
-    const {x,y} = draft.origin.pos;
-    const direction = wireDirections[draft.direction];
-    points.push({x:x + 22 * direction.x, y:y + 22 * direction.y});
-  }
+  const points = target ? routeToWireTarget(draft, target) : draftWireSegment(draft);
   svg.querySelector('.wire-draft-preview')?.setAttribute('d', wirePolyline(points));
   svg.querySelectorAll('[data-point],[data-junction]').forEach(el => {
     const id = el.dataset.point || el.dataset.junction;
@@ -333,7 +358,8 @@ function drawWirePreview(svg) {
 }
 
 function finishWireDraft(target) {
-  const {origin, direction} = state.wireDraft;
+  const draft = state.wireDraft;
+  const {origin, corners} = draft;
   const alreadyConnected = origin.id && target.id && state.wires.some(w =>
     (w.a === origin.id && w.b === target.id) || (w.a === target.id && w.b === origin.id));
   if (alreadyConnected) {
@@ -342,7 +368,7 @@ function finishWireDraft(target) {
     toast('这两个端子已经接有导线');
     return;
   }
-  const points = routeWire(origin.pos, target.pos, direction, target.id);
+  const points = [...corners.slice(0, -1), ...routeToWireTarget(draft, target)];
   if (points.length < 2) {
     if (state.drawMode === 'move') {
       clearWireDraft();
@@ -355,7 +381,8 @@ function finishWireDraft(target) {
   const edit = {added:[], replaced:[], junctions:[]};
   const a = origin.id || splitWireAt(origin, edit);
   const b = target.id || splitWireAt(target, edit);
-  const wire = {a, b, points, direction};
+  const wire = {a, b, points};
+  if (corners.length === 1) wire.direction = draft.initialDirection;
   state.wires.push(wire);
   edit.added.push(wire);
   state.wireHistory.push(edit);
