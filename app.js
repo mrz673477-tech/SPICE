@@ -1,6 +1,6 @@
 const $ = (s) => document.querySelector(s);
 const state = {
-  parts: [], method:'mna', last:null, drawMode:'connect', pendingNodes:[], wirePointer:null, wireDraft:null, lastPlacedPartId:null, suppressWireClick:false, nodePos:{}, justDragged:false, custom:true, wires:[], junctions:[]
+  parts: [], method:'mna', last:null, drawMode:'connect', pendingNodes:[], wirePointer:null, movePointer:null, wireDraft:null, wireHistory:[], lastPlacedPartId:null, nodePos:{}, justDragged:false, custom:true, wires:[], junctions:[]
 };
 const labels={R:'电阻',C:'电容',L:'电感',V:'电压源',I:'电流源',S:'开关'};
 const names={R:'R',C:'C',L:'L',V:'V',I:'I',S:'S'};
@@ -41,13 +41,32 @@ function renderCircuit(){
   svg.onclick=e=>{if(state.drawMode!=='node'||e.target.closest('.node-hit'))return;const pt=svgPoint(e,svg),existing=new Set([...state.parts.flatMap(p=>[p.a,p.b]),...Object.keys(pos)]);let i=1;while(existing.has(`n${i}`))i++;const n=`n${i}`;pos[n]={x:Math.max(25,Math.min(675,pt.x)),y:Math.max(25,Math.min(230,pt.y))};renderCircuit()};
   const board=$('#board');board.classList.toggle('connect-mode',state.drawMode==='connect');board.classList.toggle('node-mode',state.drawMode==='node');$('#drawHint').textContent=state.drawMode==='node'?'放置节点：点击画布空白处':state.pendingNodes.length?`已选 ${state.pendingNodes[0]}，再点第二个节点`:'连元件：依次点击两个节点';
 }
-function endpointPos(id){const j=state.junctions.find(x=>x.id===id);if(j)return {x:j.x,y:j.y};for(const p of state.parts){const dx=p.a===id?-44:p.b===id?44:null;if(dx===null)continue;const r=(p.rotation||0)*Math.PI/180;return {x:p.x+dx*Math.cos(r),y:p.y+dx*Math.sin(r)}}return null}
+const wireDirections = [{x:1,y:0}, {x:0,y:1}, {x:-1,y:0}, {x:0,y:-1}];
+
+function endpointDirection(id) {
+  const part = state.parts.find(p => p.a === id || p.b === id);
+  if (!part) return 0;
+  return (Math.round((part.rotation || 0) / 90) + (part.a === id ? 2 : 0) + 4) % 4;
+}
+
+function endpointPos(id) {
+  const junction = state.junctions.find(j => j.id === id);
+  if (junction) return {x:junction.x, y:junction.y};
+  const part = state.parts.find(p => p.a === id || p.b === id);
+  if (!part || !Number.isFinite(part.x) || !Number.isFinite(part.y)) return null;
+  const direction = wireDirections[endpointDirection(id)];
+  return {x:part.x + 44 * direction.x, y:part.y + 44 * direction.y};
+}
 function renderCustomCircuit(){
   const svg=$('#circuitSvg');let html='';
-  state.wires.forEach(w=>{let pts=Array.isArray(w.points)?w.points.slice():[];if(w.a&&pts.length)pts[0]=endpointPos(w.a)||pts[0];if(w.b&&pts.length)pts[pts.length-1]=endpointPos(w.b)||pts[pts.length-1];if(pts.length>1)html+=`<path d="${wirePolyline(orthogonalWirePoints(pts))}" class="wire custom-wire"/>`;else{const a=endpointPos(w.a),b=endpointPos(w.b);if(a&&b)html+=`<path d="${wirePath(a,b)}" class="wire custom-wire"/>`}});
-  if(state.wirePointer?.points?.length>1)html+=`<path d="${wirePolyline(state.wirePointer.points)}" class="wire-preview"/>`;
-  if(state.wireDraft?.points?.length){const start=state.wireDraft.points[0],end=state.wireDraft.cursor||{x:start.x+80,y:start.y+80};html+=`<path d="${wirePolyline(routeWireByDirection(start,end,state.wireDraft.firstDirection))}" class="wire-preview wire-draft-preview"/><circle cx="${start.x}" cy="${start.y}" r="5" class="wire-draft-point"/>`}
-  if(state.pendingNodes.length){const a=endpointPos(state.pendingNodes[0]);if(a)html+=`<path d="${wirePath(a,a)}" class="wire-preview"/>`}
+  state.wires.forEach((wire, index) => {
+    const points = wireGeometry(wire);
+    if (points.length > 1) html += `<path d="${wirePolyline(points)}" class="wire custom-wire" data-wire-index="${index}"/>`;
+  });
+  if (state.wireDraft) {
+    const {pos} = state.wireDraft.origin;
+    html += `<path class="wire-preview wire-draft-preview"/><circle cx="${pos.x}" cy="${pos.y}" r="5" class="wire-draft-point"/>`;
+  }
   state.parts.forEach(p=>{if(!Number.isFinite(p.x)){p.x=350;p.y=130}const x=p.x,y=p.y,rot=p.rotation||0;html+=`<g transform="rotate(${rot} ${x} ${y})">`;let symbol='';
     if(p.type==='R'){const pts=[];for(let k=0;k<=8;k++){const xx=x-23+k*5.75,yy=y+(k===0||k===8?0:(k%2?-7:7));pts.push(`${xx},${yy}`)}symbol=`<polyline points="${pts.join(' ')}" class="comp-symbol"/>`;html+=`<line x1="${x-44}" y1="${y}" x2="${x-23}" y2="${y}" class="wire"/><line x1="${x+23}" y1="${y}" x2="${x+44}" y2="${y}" class="wire"/>`}
     else if(p.type==='C'){symbol=`<line x1="${x-5}" y1="${y-9}" x2="${x-5}" y2="${y+9}" class="comp-symbol"/><line x1="${x+5}" y1="${y-9}" x2="${x+5}" y2="${y+9}" class="comp-symbol"/>`;html+=`<line x1="${x-44}" y1="${y}" x2="${x-5}" y2="${y}" class="wire"/><line x1="${x+5}" y1="${y}" x2="${x+44}" y2="${y}" class="wire"/>`}
@@ -59,55 +78,475 @@ function renderCustomCircuit(){
   state.junctions.forEach(j=>{html+=`<g class="junction-hit" data-junction="${j.id}"><circle cx="${j.x}" cy="${j.y}" r="${j.id==='0'?6:5}" fill="#0f9f91" stroke="white" stroke-width="2"/><text x="${j.x}" y="${j.y-12}" class="node-label" text-anchor="middle">${j.id==='0'?'GND':j.id}</text>${j.id==='0'?`<path d="M ${j.x} ${j.y+6} v6 m-10 0 h20 m-14 4 h8 m-5 4 h2" class="ground"/>`:''}</g>`});
   if(!state.parts.length&&!state.junctions.length)html='<text x="350" y="130" text-anchor="middle" class="node-label">选择工具，点击画布开始绘图</text>';
   svg.innerHTML=html;$('#nodeCount').textContent=`${state.parts.length} 个元件 · ${state.wires.length} 段导线`;
-  svg.querySelectorAll('.point-hit').forEach(el=>{el.addEventListener('pointerdown',e=>startWirePointer(e,el.dataset.point,svg));el.addEventListener('click',e=>{e.stopPropagation();if(state.suppressWireClick){state.suppressWireClick=false;return}if(state.justDragged){state.justDragged=false;return}if(state.drawMode==='wire')pickWirePoint(el.dataset.point)})});
-  svg.querySelectorAll('.junction-hit').forEach(el=>{const id=el.dataset.junction;el.addEventListener('click',e=>{e.stopPropagation();if(state.suppressWireClick){state.suppressWireClick=false;return}if(state.justDragged){state.justDragged=false;return}if(state.drawMode==='wire')pickWirePoint(id);else if(state.drawMode==='delete')deleteJunction(id)});el.addEventListener('pointerdown',e=>{if(state.drawMode==='wire'&&startWirePointer(e,id,svg))return;if(state.drawMode!=='move')return;state.dragJunction=id;state.dragStart=[e.clientX,e.clientY];svg.setPointerCapture(e.pointerId);e.stopPropagation()})});
-  svg.querySelectorAll('.part-hit').forEach(el=>{el.addEventListener('pointerdown',e=>{if(state.drawMode!=='move')return;state.dragPart=el.dataset.part;state.dragStart=[e.clientX,e.clientY];svg.setPointerCapture(e.pointerId);e.stopPropagation()});el.addEventListener('click',e=>{e.stopPropagation();if(state.justDragged){state.justDragged=false;return}if(state.drawMode==='delete')deletePart(el.dataset.part);else if(state.drawMode==='rotate')rotatePart(el.dataset.part)})});
-  if(!svg.dataset.wirePreviewBound){svg.dataset.wirePreviewBound='1';svg.addEventListener('pointermove',e=>{if(!state.wireDraft||state.wirePointer)return;const pt=svgPoint(e,svg),target=nearestWireContact(pt,state.wireDraft.from,22),end=target?.pos||pt;state.wireDraft.cursor=end;const preview=svg.querySelector('.wire-draft-preview');if(preview)preview.setAttribute('d',wirePolyline(routeWireByDirection(state.wireDraft.points[0],end,state.wireDraft.firstDirection)))})}
-  svg.onpointermove=e=>{const pt=svgPoint(e,svg);if(state.wireDraft&&!state.wirePointer){const target=nearestWireContact(pt,state.wireDraft.from,22),preview=svg.querySelector(".wire-draft-preview");if(preview)preview.setAttribute("d",wirePolyline(routeWireByDirection(state.wireDraft.points[0],target?.pos||pt,state.wireDraft.firstDirection)))}if(state.wirePointer){const wp=state.wirePointer,target=nearestWireContact(pt,wp.from,22);if(Math.hypot(e.clientX-wp.start[0],e.clientY-wp.start[1])>5)wp.moved=true;const last=wp.points[wp.points.length-1];if(wp.moved&&Math.hypot(pt.x-last.x,pt.y-last.y)>4)wp.points.push(target?target.pos:pt);const preview=svg.querySelector('.wire-pointer-preview');if(preview)preview.setAttribute('d',wirePolyline(orthogonalWirePoints([...wp.points,target?target.pos:pt])));svg.querySelectorAll('.point-hit,.junction-hit').forEach(el=>el.classList.toggle('wire-target',!!target&&(el.dataset.point===target.id||el.dataset.junction===target.id)))}if(!state.dragPart&&!state.dragJunction)return;if(Math.hypot(e.clientX-state.dragStart[0],e.clientY-state.dragStart[1])>3)state.justDragged=true;if(state.dragPart){const p=state.parts.find(q=>q.id===state.dragPart);if(p){p.x=clampCanvas(pt.x,'x',55);p.y=clampCanvas(pt.y,'y',40)}}else{const j=state.junctions.find(q=>q.id===state.dragJunction);if(j){j.x=clampCanvas(pt.x,'x',20);j.y=clampCanvas(pt.y,'y',20)}}renderCustomCircuit()};
-  svg.onpointerup=e=>{if(state.wirePointer){const wp=state.wirePointer,pt=svgPoint(e,svg),moved=wp.moved||Math.hypot(e.clientX-wp.start[0],e.clientY-wp.start[1])>5,target=nearestWireContact(pt,wp.from,22);state.wirePointer=null;if(moved){state.suppressWireClick=true;setTimeout(()=>{state.suppressWireClick=false},0);const end=target?target.pos:pt,last=wp.points[wp.points.length-1];if(Math.hypot(last.x-end.x,last.y-end.y)>1)wp.points.push(end);const targetId=target?.type==='wire'?splitWireAt(target):target?.id;state.wires.push({a:wp.from||null,b:targetId||null,points:orthogonalWirePoints(wp.points)});state.pendingNodes=[];invalidateResults();renderCustomCircuit();toast(target?.type==='wire'?'导线接触后已创建接点':target?'导线已连接到端子':'已放置未连接的导线')}else{svg.querySelectorAll('.wire-pointer-preview').forEach(x=>x.remove())}return}state.dragPart=null;state.dragJunction=null};
-  svg.onpointercancel=()=>{if(state.wirePointer){state.wirePointer=null;state.pendingNodes=[];renderCustomCircuit()}};
-  svg.onpointerdown=e=>{if(state.drawMode!=='wire'||e.target.closest('.point-hit,.junction-hit,.part-hit'))return;startFreeWirePointer(e,svg)};
-  svg.onclick=e=>{if(state.suppressWireClick){state.suppressWireClick=false;return}if(e.target.closest('.point-hit,.junction-hit,.part-hit'))return;const pt=svgPoint(e,svg);if(state.drawMode==='wire'){handleWireCanvasClick(pt,e.detail);return}if(state.drawMode==='place'){const type=$('#drawType').value,value=getPlacementValue(type);if(value===null)return;const id=nextPartId(type);state.parts.push({id,type,a:`${id}.a`,b:`${id}.b`,value,state:type==='S'?value:'open',x:clampCanvas(pt.x,'x',60),y:clampCanvas(pt.y,'y',40)});invalidateResults();state.lastPlacedPartId=id;state.drawMode='move';renderParts();renderCustomCircuit();requestAnimationFrame(()=>{const field=type==='S'?$('#drawState'):$('#drawValue');field.focus();if(type!=='S')field.select()});toast('器件已放置；可直接输入或点击修改参数');return}if(state.drawMode==='ground'){let gnd=state.junctions.find(j=>j.id==='0');if(gnd){gnd.x=clampCanvas(pt.x,'x',20);gnd.y=clampCanvas(pt.y,'y',20)}else state.junctions.push({id:'0',x:clampCanvas(pt.x,'x',20),y:clampCanvas(pt.y,'y',20)});invalidateResults();state.drawMode='move';renderCustomCircuit();toast('GND 已放置；请将它接到电路端子');return}if(state.drawMode==='junction'){const i=state.junctions.filter(j=>j.id!=='0').length+1;state.junctions.push({id:`J${i}`,x:clampCanvas(pt.x,'x',20),y:clampCanvas(pt.y,'y',25)});invalidateResults();renderCustomCircuit()}};
-  const board=$('#board');board.classList.toggle('connect-mode',state.drawMode==='wire');board.classList.toggle('node-mode',state.drawMode==='place'||state.drawMode==='junction');$('#drawHint').textContent=state.drawMode==='place'?'点击空白处放置一个器件；放好后可直接拖动':state.drawMode==='wire'?(state.wireDraft?`起线方向 ${state.wireDraft.firstDirection}°；点空白顺时针旋转 90°，点目标端子连接`:state.pendingNodes.length?`起点 ${state.pendingNodes[0]}：点终点连接`:'点击端子起线；方向跟随器件，点空白顺时针旋转 90°'):state.drawMode==='junction'?'点击画布放置分支接点':state.drawMode==='ground'?'点击画布放置或移动 GND 参考点':state.drawMode==='move'?'可拖动器件或 GND；端子可直接拖线':state.drawMode==='rotate'?'点击一个器件，按 90° 旋转':state.drawMode==='delete'?'点击器件或接点删除；相关导线也会移除':'选择一个绘图工具';
+  svg.onpointerdown = e => beginCanvasPointer(e, svg);
+  svg.onpointermove = e => moveCanvasPointer(e, svg);
+  svg.onpointerup = e => endCanvasPointer(e, svg);
+  svg.onpointercancel = cancelCanvasPointer;
+  svg.onlostpointercapture = e => { if (e.target === svg) cancelCanvasPointer(e); };
+  svg.onclick = e => handleCanvasClick(e, svg);
+  const board = $('#board');
+  board.classList.toggle('connect-mode', state.drawMode === 'wire');
+  board.classList.toggle('node-mode', ['place', 'junction', 'ground'].includes(state.drawMode));
+  const hints = {
+    place: '点击空白处放置器件',
+    wire: state.wireDraft ? '点空白转 90°，点另一个端子接上，Esc 取消' : '点端子开始接线，也可以拖到目标端子',
+    junction: '点击画布放置分支接点',
+    ground: '点击画布放置或移动 GND',
+    move: '拖动器件或接点。拖端子可接线',
+    rotate: '点击器件旋转 90°',
+    delete: '点击器件或接点删除，相关导线也会移除'
+  };
+  $('#drawHint').textContent = hints[state.drawMode] || '选择一个绘图工具';
   [['placeMode','place'],['wireMode','wire'],['junctionMode','junction'],['groundMode','ground'],['moveMode','move'],['rotateMode','rotate'],['deleteMode','delete']].forEach(([id,mode])=>document.getElementById(id).classList.toggle('primary',state.drawMode===mode));
+  drawWirePreview(svg);
 }
-function endpointTargets(){const items=[];state.parts.forEach(p=>{items.push({id:p.a,pos:endpointPos(p.a)},{id:p.b,pos:endpointPos(p.b)})});state.junctions.forEach(j=>items.push({id:j.id,pos:{x:j.x,y:j.y}}));return items}
-function nearestWireTarget(pt,exclude,limit){let best=null,dmin=limit;for(const item of endpointTargets()){if(item.id===exclude)continue;const d=Math.hypot(item.pos.x-pt.x,item.pos.y-pt.y);if(d<dmin){dmin=d;best=item}}return best}
-function wireGeometry(w){let pts=Array.isArray(w.points)?w.points.map(p=>({...p})):[];if(w.a&&pts.length)pts[0]=endpointPos(w.a)||pts[0];if(w.b&&pts.length)pts[pts.length-1]=endpointPos(w.b)||pts[pts.length-1];if(pts.length<2){const a=endpointPos(w.a),b=endpointPos(w.b);if(!a||!b)return pts;const mid=(a.x+b.x)/2;pts=[a,{x:mid,y:a.y},{x:mid,y:b.y},b]}return pts}
-function nearestWireContact(pt,exclude,limit){const node=nearestWireTarget(pt,exclude,limit);let best=node?{...node,type:'node'}:null,bestDistance=node?Math.hypot(node.pos.x-pt.x,node.pos.y-pt.y):limit;state.wires.forEach((w,wireIndex)=>{const pts=wireGeometry(w);for(let segmentIndex=0;segmentIndex<pts.length-1;segmentIndex++){const a=pts[segmentIndex],b=pts[segmentIndex+1],dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy,t=len2?Math.max(0,Math.min(1,((pt.x-a.x)*dx+(pt.y-a.y)*dy)/len2)):0,pos={x:a.x+t*dx,y:a.y+t*dy},distance=Math.hypot(pt.x-pos.x,pt.y-pos.y);if(distance<bestDistance){bestDistance=distance;best={type:'wire',wireIndex,segmentIndex,pos}}}});return best}
-function splitWireAt(contact){const w=state.wires[contact.wireIndex];if(!w)return null;const pts=wireGeometry(w),pos=contact.pos,id=`J${state.junctions.filter(j=>j.id!=='0').length+1}`;state.junctions.push({id,x:pos.x,y:pos.y});const index=Math.max(0,Math.min(contact.segmentIndex,pts.length-2)),left=[...pts.slice(0,index+1),pos],right=[pos,...pts.slice(index+1)];state.wires.splice(contact.wireIndex,1,{a:w.a||null,b:id,points:left},{a:id,b:w.b||null,points:right});return id}
-function startFreeWirePointer(e,svg){const pt=svgPoint(e,svg),target=nearestWireTarget(pt,null,22),start=target?target.pos:pt;e.stopPropagation();state.wirePointer={from:target?.id||null,start:[e.clientX,e.clientY],moved:false,completing:false,points:[start]};state.pendingNodes=[];try{svg.setPointerCapture(e.pointerId)}catch{}svg.insertAdjacentHTML('beforeend',`<path d="${wirePolyline([start,start])}" class="wire-preview wire-pointer-preview"/>`)}
-function startWirePointer(e,id,svg){if(state.drawMode!=='wire'&&state.drawMode!=='move')return false;e.stopPropagation();const completing=state.pendingNodes.length>0,from=completing?state.pendingNodes[0]:id,start=endpointPos(from);state.wirePointer={from,startId:id,start:[e.clientX,e.clientY],moved:false,completing,points:[start]};if(!completing)state.pendingNodes=[id];try{svg.setPointerCapture(e.pointerId)}catch{}svg.insertAdjacentHTML('beforeend',`<path d="${wirePolyline([start,start])}" class="wire-preview wire-pointer-preview"/>`);return true}
-function handleWireCanvasClick(pt,detail){if(!state.wireDraft){const contact=nearestWireContact(pt,null,22),touch=contact?.type==='wire'?contact:null,id=touch?splitWireAt(touch):contact?.id||null,start=touch?touch.pos:contact?.pos||pt;state.wireDraft={from:id,points:[start],cursor:pt,firstDirection:id?endpointDirection(id):0};state.pendingNodes=id?[id]:[];renderCustomCircuit();toast('起点已选；移动鼠标预览，点空白处旋转 90°，点目标端子完成连接');return}const contact=nearestWireContact(pt,state.wireDraft.from,22);if(contact){finishWireDraft(contact.pos,contact.id||null,contact);return}state.wireDraft.cursor=pt;state.wireDraft.firstDirection=(state.wireDraft.firstDirection+90)%360;renderCustomCircuit();toast(`预览方向已转到 ${state.wireDraft.firstDirection}°`)}
-function finishWireDraft(end,id,contact){const draft=state.wireDraft;if(!draft)return;const last=draft.points[draft.points.length-1];if(Math.hypot(last.x-end.x,last.y-end.y)>1)draft.points.push(end);if(draft.points.length<2){toast('请先指定导线终点');return}const targetId=contact?.type==='wire'?splitWireAt(contact):id;state.wires.push({a:draft.from||null,b:targetId||null,points:orthogonalWirePoints(draft.points,draft.firstDirection)});state.wireDraft=null;state.pendingNodes=[];invalidateResults();renderCustomCircuit();toast(contact?.type==='wire'?'导线已接触另一段导线，已创建接点':targetId?'导线已连接到端子':'已放置未连接的导线')}
-function commitWire(a,b){if(a===b){toast('请选择另一个端子或接点');return}if(state.wires.some(w=>w.a===a&&w.b===b||w.a===b&&w.b===a)){state.pendingNodes=[];renderCustomCircuit();toast('这两个点已经连接');return}state.wires.push({a,b});state.pendingNodes=[];invalidateResults();renderCustomCircuit();toast(`导线已连接 ${a} 与 ${b}`)}
-function pickWirePoint(id){if(!state.wireDraft){const pos=endpointPos(id);if(!pos)return;state.wireDraft={from:id,points:[pos],cursor:pos,firstDirection:endpointDirection(id)};state.pendingNodes=[id];renderCustomCircuit();toast('移动鼠标预览导线；点空白处旋转 90°，点另一个端子完成连接');return}if(state.wireDraft.from===id){toast('请选择另一个端子完成连接');return}finishWireDraft(endpointPos(id),id)}
-function nextPartId(type){const i=state.parts.filter(p=>p.type===type).reduce((m,p)=>Math.max(m,Number(p.id.slice(1))||0),0)+1;return `${type}${i}`}
-function wirePath(a,b){const mid=(a.x+b.x)/2;return `M ${a.x} ${a.y} H ${mid} V ${b.y} H ${b.x}`}
-function endpointDirection(id){for(const p of state.parts){const r=((p.rotation||0)+(p.a===id?180:0)+360)%360;if(p.a===id||p.b===id)return Math.round(r/90)*90%360}return 0}
-function wirePolyline(points){return points.map((p,i)=>`${i?'L':'M'} ${p.x} ${p.y}`).join(' ')}
-function simplifyWirePoints(points,tolerance=18){if(points.length<=2)return points.map(p=>({...p}));const a=points[0],b=points[points.length-1],dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;let best=tolerance,index=-1;for(let i=1;i<points.length-1;i++){const p=points[i],t=len2?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len2)):0,d=Math.hypot(p.x-(a.x+t*dx),p.y-(a.y+t*dy));if(d>best){best=d;index=i}}if(index<0)return [{...a},{...b}];return [...simplifyWirePoints(points.slice(0,index+1),tolerance).slice(0,-1),...simplifyWirePoints(points.slice(index),tolerance)]}
-function routeWireByDirection(start,end,direction=0){const dx=end.x-start.x,dy=end.y-start.y,step=32,out=[{...start}];if(direction===0||direction===180){const sign=direction===0?1:-1;if(dx*sign>=0){out.push({x:end.x,y:start.y})}else{const x=start.x+sign*step,detourY=start.y+(dy===0?step:0);out.push({x,y:start.y});if(detourY!==start.y)out.push({x,y:detourY});out.push({x:end.x,y:detourY})}}else{const sign=direction===90?1:-1;if(dy*sign>=0){out.push({x:start.x,y:end.y})}else{const y=start.y+sign*step,detourX=start.x+(dx===0?step:0);out.push({x:start.x,y});if(detourX!==start.x)out.push({x:detourX,y});out.push({x:detourX,y:end.y})}}out.push({...end});return out.filter((p,i,a)=>!i||Math.hypot(p.x-a[i-1].x,p.y-a[i-1].y)>1)}
-function orthogonalWirePoints(points,firstDirection){if(points.length<2)return points.slice();if(points.length===2&&firstDirection!==undefined)return routeWireByDirection(points[0],points[1],firstDirection);const source=simplifyWirePoints(points),out=[source[0]];for(let i=1;i<source.length;i++){const prev=out[out.length-1],next=source[i],dx=next.x-prev.x,dy=next.y-prev.y;if(Math.abs(dx)>2&&Math.abs(dy)>2)out.push(Math.abs(dx)>=Math.abs(dy)?{x:next.x,y:prev.y}:{x:prev.x,y:next.y});else if(Math.abs(dx)<=2)next.x=prev.x;else if(Math.abs(dy)<=2)next.y=prev.y;if(Math.hypot(out[out.length-1].x-next.x,out[out.length-1].y-next.y)>1)out.push(next)}for(let i=out.length-2;i>0;i--){const a=out[i-1],b=out[i],c=out[i+1];if((Math.abs(a.x-b.x)<1&&Math.abs(b.x-c.x)<1)||(Math.abs(a.y-b.y)<1&&Math.abs(b.y-c.y)<1))out.splice(i,1)}return out}
+function handleCanvasClick(event, svg) {
+  if (state.drawMode === 'wire' || state.drawMode === 'move') return;
+  const clickedPart = event.target.closest('.part-hit')?.dataset.part;
+  const clickedJunction = event.target.closest('.junction-hit')?.dataset.junction;
+  if (state.drawMode === 'delete') {
+    if (clickedJunction) deleteJunction(clickedJunction);
+    if (clickedPart) deletePart(clickedPart);
+    return;
+  }
+  if (state.drawMode === 'rotate' && clickedPart) {
+    rotatePart(clickedPart);
+    return;
+  }
+  if (event.target.closest('.point-hit,.junction-hit,.part-hit')) return;
+
+  const point = svgPoint(event, svg);
+  if (state.drawMode === 'place') {
+    const type = $('#drawType').value;
+    const value = getPlacementValue(type);
+    if (value === null) return;
+    const id = nextPartId(type);
+    state.parts.push({
+      id, type, a:id + '.a', b:id + '.b', value, state:type === 'S' ? value : 'open',
+      x:clampCanvas(point.x, 'x', 60), y:clampCanvas(point.y, 'y', 40)
+    });
+    invalidateResults();
+    state.lastPlacedPartId = id;
+    state.drawMode = 'move';
+    renderParts();
+    renderCustomCircuit();
+    requestAnimationFrame(() => {
+      const field = type === 'S' ? $('#drawState') : $('#drawValue');
+      field.focus();
+      if (type !== 'S') field.select();
+    });
+    toast('器件已放置；可直接输入或点击修改参数');
+  } else if (state.drawMode === 'ground') {
+    const position = {x:clampCanvas(point.x, 'x', 20), y:clampCanvas(point.y, 'y', 20)};
+    const ground = state.junctions.find(j => j.id === '0');
+    if (ground) Object.assign(ground, position);
+    else state.junctions.push({id:'0', ...position});
+    invalidateResults();
+    state.drawMode = 'move';
+    renderCustomCircuit();
+    toast('GND 已放置');
+  } else if (state.drawMode === 'junction') {
+    addJunction({x:clampCanvas(point.x, 'x', 20), y:clampCanvas(point.y, 'y', 25)});
+    invalidateResults();
+    renderCustomCircuit();
+  }
+}
+
+function beginCanvasPointer(event, svg) {
+  if (!event.isPrimary || event.button !== 0 || state.wirePointer || state.movePointer) return;
+  const wireMode = state.drawMode === 'wire';
+  const moveMode = state.drawMode === 'move';
+  if (!wireMode && !moveMode) return;
+
+  const point = svgPoint(event, svg);
+  const terminal = event.target.closest('.point-hit')?.dataset.point;
+  const junction = event.target.closest('.junction-hit')?.dataset.junction;
+  const endpoint = terminal || (wireMode && junction);
+  const contact = endpoint ? {id:endpoint, pos:endpointPos(endpoint)}
+    : wireMode ? wireContact(point, svg, event.pointerType) : null;
+
+  if (wireMode || contact) {
+    if (!state.wireDraft && !contact) return;
+    state.wirePointer = {
+      id:event.pointerId, startX:event.clientX, startY:event.clientY,
+      origin:contact, hadDraft:!!state.wireDraft, dragged:false
+    };
+  } else {
+    const part = event.target.closest('.part-hit')?.dataset.part;
+    const item = part ? state.parts.find(p => p.id === part) : state.junctions.find(j => j.id === junction);
+    if (!item) return;
+    state.movePointer = {
+      id:event.pointerId, item, part, dx:item.x - point.x, dy:item.y - point.y,
+      startX:event.clientX, startY:event.clientY, dragged:false
+    };
+  }
+  svg.setPointerCapture(event.pointerId);
+}
+
+function moveCanvasPointer(event, svg) {
+  const wire = state.wirePointer;
+  const move = state.movePointer;
+  if ((wire && wire.id !== event.pointerId) || (move && move.id !== event.pointerId)) return;
+  if (!wire && !move && !state.wireDraft) return;
+
+  const point = svgPoint(event, svg);
+  if (move) {
+    if (!move.dragged && Math.hypot(event.clientX - move.startX, event.clientY - move.startY) < 4) return;
+    move.dragged = true;
+    move.item.x = clampCanvas(point.x + move.dx, 'x', move.part ? 55 : 20);
+    move.item.y = clampCanvas(point.y + move.dy, 'y', move.part ? 40 : 20);
+    renderCustomCircuit();
+    return;
+  }
+
+  if (wire && !wire.dragged) {
+    if (Math.hypot(event.clientX - wire.startX, event.clientY - wire.startY) < 5) return;
+    wire.dragged = true;
+    if (!state.wireDraft && wire.origin) startWireDraft(wire.origin, event.pointerType);
+  }
+  if (!state.wireDraft) return;
+  state.wireDraft.cursor = point;
+  state.wireDraft.pointerType = event.pointerType;
+  drawWirePreview(svg);
+}
+
+function endCanvasPointer(event, svg) {
+  if (state.movePointer?.id === event.pointerId) {
+    state.movePointer = null;
+    return;
+  }
+  const wire = state.wirePointer;
+  if (!wire || wire.id !== event.pointerId) return;
+  moveCanvasPointer(event, svg);
+  state.wirePointer = null;
+  const point = svgPoint(event, svg);
+
+  if (wire.dragged) {
+    const contact = wireContact(point, svg, event.pointerType);
+    if (state.wireDraft && contact && !sameWireContact(state.wireDraft.origin, contact)) {
+      finishWireDraft(contact);
+    } else if (!wire.hadDraft) {
+      state.wireDraft = null;
+      renderCustomCircuit();
+      toast('拖到另一个端子或导线上再松开');
+    }
+    return;
+  }
+  if (state.drawMode !== 'wire') return;
+  if (!state.wireDraft) {
+    startWireDraft(wire.origin, event.pointerType);
+    return;
+  }
+
+  const contact = wire.origin;
+  if (contact) {
+    if (!sameWireContact(state.wireDraft.origin, contact)) finishWireDraft(contact);
+    return;
+  }
+  state.wireDraft.cursor = point;
+  state.wireDraft.pointerType = event.pointerType;
+  state.wireDraft.direction = (state.wireDraft.direction + 1) % 4;
+  drawWirePreview(svg);
+}
+
+function cancelCanvasPointer(event) {
+  if (state.movePointer?.id === event.pointerId) state.movePointer = null;
+  if (state.wirePointer?.id !== event.pointerId) return;
+  if (!state.wirePointer.hadDraft) state.wireDraft = null;
+  state.wirePointer = null;
+  renderCustomCircuit();
+}
+
+function wireContact(point, svg, pointerType) {
+  const matrix = svg.getScreenCTM();
+  const scale = Math.hypot(matrix.a, matrix.b) || 1;
+  const terminalRadius = Math.max(9, (pointerType === 'touch' ? 16 : 10) / scale);
+  let nearestNode = null;
+  let minDistance = terminalRadius;
+  const endpoints = state.parts.flatMap(p => [p.a, p.b]).concat(state.junctions.map(j => j.id));
+  for (const id of endpoints) {
+    const pos = endpointPos(id);
+    if (!pos) continue;
+    const distance = Math.hypot(pos.x - point.x, pos.y - point.y);
+    if (distance < minDistance) {
+      minDistance = distance;
+      nearestNode = {id, pos};
+    }
+  }
+  if (nearestNode) return nearestNode;
+
+  let nearestWire = null;
+  minDistance = (pointerType === 'touch' ? 8 : 5) / scale;
+  for (const wire of state.wires) {
+    const points = wireGeometry(wire);
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i];
+      const b = points[i + 1];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const lengthSquared = dx * dx + dy * dy;
+      if (!lengthSquared) continue;
+      const ratio = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSquared));
+      const pos = {x:a.x + ratio * dx, y:a.y + ratio * dy};
+      const distance = Math.hypot(pos.x - point.x, pos.y - point.y);
+      if (distance < minDistance) {
+        minDistance = distance;
+        nearestWire = {wire, points, segment:i, pos};
+      }
+    }
+  }
+  return nearestWire;
+}
+
+function sameWireContact(a, b) {
+  return a.id ? a.id === b.id : a.wire === b.wire;
+}
+
+function startWireDraft(origin, pointerType) {
+  state.wireDraft = {
+    origin, cursor:origin.pos, pointerType, direction:endpointDirection(origin.id)
+  };
+  renderCustomCircuit();
+}
+
+function drawWirePreview(svg) {
+  const draft = state.wireDraft;
+  if (!draft) return;
+  const hit = wireContact(draft.cursor, svg, draft.pointerType);
+  const target = hit && !sameWireContact(draft.origin, hit) ? hit : null;
+  const end = target?.pos || draft.cursor;
+  const points = routeWire(draft.origin.pos, end, draft.direction, target?.id);
+  if (points.length === 1) {
+    const {x,y} = draft.origin.pos;
+    const direction = wireDirections[draft.direction];
+    points.push({x:x + 22 * direction.x, y:y + 22 * direction.y});
+  }
+  svg.querySelector('.wire-draft-preview')?.setAttribute('d', wirePolyline(points));
+  svg.querySelectorAll('[data-point],[data-junction]').forEach(el => {
+    const id = el.dataset.point || el.dataset.junction;
+    el.classList.toggle('wire-origin', id === draft.origin.id);
+    el.classList.toggle('wire-target', id === target?.id);
+  });
+  svg.querySelectorAll('[data-wire-index]').forEach(el => {
+    el.classList.toggle('wire-target', state.wires[Number(el.dataset.wireIndex)] === target?.wire);
+  });
+}
+
+function finishWireDraft(target) {
+  const {origin, direction} = state.wireDraft;
+  const alreadyConnected = origin.id && target.id && state.wires.some(w =>
+    (w.a === origin.id && w.b === target.id) || (w.a === target.id && w.b === origin.id));
+  if (alreadyConnected) {
+    state.wireDraft = null;
+    renderCustomCircuit();
+    toast('这两个端子已经接有导线');
+    return;
+  }
+  const points = routeWire(origin.pos, target.pos, direction, target.id);
+  if (points.length < 2) {
+    if (state.drawMode === 'move') {
+      clearWireDraft();
+      renderCustomCircuit();
+    }
+    toast('两个接线点重合，请先拉开距离');
+    return;
+  }
+
+  const edit = {added:[], replaced:[], junctions:[]};
+  const a = origin.id || splitWireAt(origin, edit);
+  const b = target.id || splitWireAt(target, edit);
+  const wire = {a, b, points, direction};
+  state.wires.push(wire);
+  edit.added.push(wire);
+  state.wireHistory.push(edit);
+  state.wireDraft = null;
+  invalidateResults();
+  renderCustomCircuit();
+  toast(edit.junctions.length ? '导线已连接，并添加分支接点' : '导线已连接');
+}
+
+function addJunction(position) {
+  let number = 1;
+  while (state.junctions.some(j => j.id === 'J' + number)) number++;
+  const id = 'J' + number;
+  state.junctions.push({id, ...position});
+  return id;
+}
+
+function splitWireAt(contact, edit) {
+  const {wire, points, segment, pos} = contact;
+  const id = addJunction(pos);
+  const index = state.wires.indexOf(wire);
+  const left = {a:wire.a, b:id, points:distinctWirePoints([...points.slice(0, segment + 1), pos])};
+  const right = {a:id, b:wire.b, points:distinctWirePoints([pos, ...points.slice(segment + 1)])};
+  edit.junctions.push(id);
+  edit.replaced.push({wire, left, right});
+  edit.added.push(left, right);
+  state.wires.splice(index, 1, left, right);
+  return id;
+}
+
+function nextPartId(type) {
+  let number = 1;
+  while (state.parts.some(part => part.id === type + number)) number++;
+  return type + number;
+}
+
+function wirePolyline(points) {
+  return points.map((p, i) => (i ? 'L ' : 'M ') + p.x + ' ' + p.y).join(' ');
+}
+
+function distinctWirePoints(points) {
+  return points.filter((p, i) => !i || p.x !== points[i - 1].x || p.y !== points[i - 1].y);
+}
+
+function routeWire(start, end, direction, targetId) {
+  if (start.x === end.x && start.y === end.y) return [start];
+  const forward = wireDirections[direction];
+  const sideways = wireDirections[(direction + 1) % 4];
+  const targetPart = targetId && state.parts.find(p => p.a === targetId || p.b === targetId);
+  const lead = Math.min(18, Math.hypot(end.x - start.x, end.y - start.y) / 3);
+  const exit = targetPart ? wireDirections[endpointDirection(targetId)] : {x:0, y:0};
+  const approach = {x:end.x + exit.x * lead, y:end.y + exit.y * lead};
+  const dx = approach.x - start.x;
+  const dy = approach.y - start.y;
+  const along = dx * forward.x + dy * forward.y;
+  const across = dx * sideways.x + dy * sideways.y;
+  const points = [start];
+  const offset = (a, b) => ({x:start.x + a * forward.x + b * sideways.x, y:start.y + a * forward.y + b * sideways.y});
+
+  if (along > 0) {
+    points.push(offset(along, 0));
+  } else {
+    // Keep an outgoing segment even when the cursor is beside or behind the terminal.
+    points.push(offset(24, 0));
+    points.push(offset(24, across || 24));
+    points.push(offset(along, across || 24));
+  }
+  points.push(approach, end);
+  if (targetPart) {
+    let previous = points.length - 3;
+    while (previous >= 0 && points[previous].x === approach.x && points[previous].y === approach.y) previous--;
+    const prior = points[previous];
+    const arrivalReverses = prior && (approach.x - prior.x) * exit.x + (approach.y - prior.y) * exit.y > 0;
+    if (arrivalReverses) {
+      const lane = 24;
+      const bend = prior === start ? offset(24, 0) : prior;
+      points.splice(previous + 1, points.length,
+        bend,
+        {x:bend.x - exit.y * lane, y:bend.y + exit.x * lane},
+        {x:approach.x - exit.y * lane, y:approach.y + exit.x * lane},
+        approach, end);
+    }
+  }
+  return distinctWirePoints(points);
+}
+
+function wireGeometry(wire) {
+  const original = wire.points || [];
+  const start = endpointPos(wire.a) || original[0];
+  const end = endpointPos(wire.b) || original[original.length - 1];
+  if (!start || !end) return [];
+  const moved = (position, old) => !old || position.x !== old.x || position.y !== old.y;
+  if (!moved(start, original[0]) && !moved(end, original[original.length - 1])) return original;
+  if (wire.direction !== undefined || original.length < 2) {
+    return routeWire(start, end, wire.direction ?? endpointDirection(wire.a), wire.b);
+  }
+  const vertices = [start, ...original.slice(1, -1), end];
+  const points = [start];
+  for (let i = 1; i < vertices.length; i++) {
+    const a = vertices[i - 1];
+    const b = vertices[i];
+    if (a.x !== b.x && a.y !== b.y) {
+      const horizontal = original[i - 1].y === original[i].y;
+      points.push(horizontal ? {x:b.x, y:a.y} : {x:a.x, y:b.y});
+    }
+    points.push(b);
+  }
+  return distinctWirePoints(points);
+}
+
 function updateParameterPrompt(){const type=$('#drawType').value,isSwitch=type==='S',info=parameterInfo[type];$('#drawParamWrap').hidden=isSwitch;$('#drawStateWrap').hidden=!isSwitch;if(isSwitch)return;$('#paramLabel').innerHTML=`${info.label} <b>* 必填</b>`;const unit=$('#drawUnit');unit.innerHTML=unitOptions[type].map(([label])=>`<option value="${label}">${label}</option>`).join('');$('#paramHint').textContent='填写纯数字，再选择对应单位。';$('#drawValue').placeholder='数值';$('#drawValue').setAttribute('aria-label',`${info.label}数值，必填`)}
 function getPlacementValue(type){if(type==='S')return $('#drawState').value;const input=$('#drawValue'),raw=input.value.trim(),num=Number(raw),unit=$('#drawUnit').value,scale=unitOptions[type].find(x=>x[0]===unit)?.[1]||1;if(!raw){toast(`请先填写${parameterInfo[type].label}`);input.focus();return null}if(!Number.isFinite(num)||(['R','C','L'].includes(type)&&num<=0)){toast(`${parameterInfo[type].label}请输入有效数字${['R','C','L'].includes(type)?'且必须大于 0':''}`);input.focus();return null}return String(num*scale)}
 function updateLastPlacedValue(){const p=state.parts.find(x=>x.id===state.lastPlacedPartId);if(!p)return;const value=getPlacementValue(p.type);if(value===null)return;p.value=value;if(p.type==='S')p.state=value;invalidateResults();renderParts();renderCircuit()}
 function displayPartValue(p){if(p.type==='S')return p.state;const choices=unitOptions[p.type]||[],n=Number(p.value);if(!Number.isFinite(n)||!n)return p.value;const unit=choices.find(([,scale])=>Math.abs(n/scale)>=1&&Math.abs(n/scale)<1000)||choices[choices.length-1];return unit?`${Number((n/unit[1]).toPrecision(4))} ${unit[0]}`:p.value}
 function invalidateResults(){state.last=null;$('#solveStatus').textContent='待重新分析';$('#unknownCount').textContent='—';$('#equationBox').textContent='电路已修改，运行分析以生成矩阵方程。';$('#resultBox').innerHTML='<div class="empty">运行分析后显示节点电压与支路电流</div>';$('#stepsBox').innerHTML='<div class="empty">完成一次分析后显示逐步推导。</div>';$('#wavePlot').className='empty';$('#wavePlot').textContent='运行分析后绘制节点电压波形';$('#plotCaption').textContent='时域显示'}
-function undoWire(){if(state.wireDraft){state.wireDraft=null;state.pendingNodes=[];renderCustomCircuit();toast('已取消当前导线')}else if(state.wires.length){state.wires.pop();invalidateResults();renderCircuit()}else toast('目前没有可撤销的导线')}
-function startNewCircuit(){state.custom=true;state.parts=[];state.wires=[];state.wireDraft=null;state.junctions=[{id:'0',x:450,y:310}];state.pendingNodes=[];state.last=null;state.drawMode='place';$('#solveStatus').textContent='等待运行';$('#unknownCount').textContent='—';$('#equationBox').textContent='点击「运行分析」生成矩阵方程 Ax = z。';$('#resultBox').innerHTML='<div class="empty">画好电路并运行分析后显示结果</div>';$('#stepsBox').innerHTML='<div class="empty">完成一次分析后显示逐步推导。</div>';renderParts();renderCustomCircuit()}
+function clearWireDraft() {
+  state.wireDraft = null;
+  state.wirePointer = null;
+}
+
+function undoWire() {
+  if (state.wireDraft) {
+    clearWireDraft();
+    renderCustomCircuit();
+    toast('已取消当前接线');
+    return;
+  }
+  let edit = state.wireHistory.pop();
+  while (edit && !edit.added.every(wire => state.wires.includes(wire))) edit = state.wireHistory.pop();
+  if (edit) {
+    for (const {wire, left, right} of edit.replaced) {
+      state.wires[state.wires.indexOf(left)] = wire;
+      state.wires.splice(state.wires.indexOf(right), 1);
+    }
+    state.wires = state.wires.filter(wire => !edit.added.includes(wire));
+    state.junctions = state.junctions.filter(junction => !edit.junctions.includes(junction.id));
+  } else if (state.wires.length) {
+    state.wires.pop();
+  } else {
+    toast('目前没有可撤销的导线');
+    return;
+  }
+  invalidateResults();
+  renderCircuit();
+}
+function startNewCircuit(){clearWireDraft();state.movePointer=null;state.wireHistory=[];state.custom=true;state.parts=[];state.wires=[];state.junctions=[{id:'0',x:450,y:310}];state.pendingNodes=[];state.last=null;state.drawMode='place';$('#solveStatus').textContent='等待运行';$('#unknownCount').textContent='—';$('#equationBox').textContent='点击「运行分析」生成矩阵方程 Ax = z。';$('#resultBox').innerHTML='<div class="empty">画好电路并运行分析后显示结果</div>';$('#stepsBox').innerHTML='<div class="empty">完成一次分析后显示逐步推导。</div>';renderParts();renderCustomCircuit()}
 function svgPoint(e,svg){const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());return {x:q.x,y:q.y}}
 function pickNode(n){if(state.pendingNodes.length&&state.pendingNodes[0]===n){toast('请选择另一个节点');return}state.pendingNodes.push(n);if(state.pendingNodes.length<2){renderCircuit();return}const [a,b]=state.pendingNodes;state.pendingNodes=[];const type=$('#drawType').value,value=type==='S'?'closed':($('#drawValue').value.trim()||'1k');const idx=state.parts.filter(p=>p.type===type).reduce((m,p)=>Math.max(m,Number(p.id.slice(1))||0),0)+1;state.parts.push({id:`${type}${idx}`,type,a,b,value,state:'closed'});state.last=null;renderParts();renderCircuit();toast(`${type}${idx} 已连接 ${a} 与 ${b}`)}
-function setCustomMode(mode){if(!state.custom){startNewCircuit()}state.lastPlacedPartId=null;if(mode!=='wire')state.wireDraft=null;state.drawMode=mode;state.pendingNodes=[];state.wirePointer=null;renderCircuit()}
-function canvasContentBounds(){const pts=[];state.parts.forEach(p=>{if(Number.isFinite(p.x)&&Number.isFinite(p.y)){const r=(p.rotation||0)*Math.PI/180,hw=Math.abs(Math.cos(r))*65+Math.abs(Math.sin(r))*40,hh=Math.abs(Math.sin(r))*65+Math.abs(Math.cos(r))*40;pts.push({x:p.x-hw,y:p.y-hh},{x:p.x+hw,y:p.y+hh})}});if(!state.custom)Object.values(state.nodePos).forEach(p=>pts.push({x:p.x-30,y:p.y-25},{x:p.x+30,y:p.y+25}));state.junctions.forEach(j=>pts.push({x:j.x-20,y:j.y-20},{x:j.x+20,y:j.y+20}));state.wires.forEach(w=>(w.points||[]).forEach(p=>pts.push(p)));if(!pts.length)return {left:0,top:0,right:900,bottom:360};return {left:Math.min(...pts.map(p=>p.x)),top:Math.min(...pts.map(p=>p.y)),right:Math.max(...pts.map(p=>p.x)),bottom:Math.max(...pts.map(p=>p.y))}}
+function setCustomMode(mode) {
+  if (!state.custom) startNewCircuit();
+  state.lastPlacedPartId = null;
+  clearWireDraft();
+  state.movePointer = null;
+  state.drawMode = mode;
+  state.pendingNodes = [];
+  renderCircuit();
+}
+function canvasContentBounds(){const pts=[];state.parts.forEach(p=>{if(Number.isFinite(p.x)&&Number.isFinite(p.y)){const r=(p.rotation||0)*Math.PI/180,hw=Math.abs(Math.cos(r))*65+Math.abs(Math.sin(r))*40,hh=Math.abs(Math.sin(r))*65+Math.abs(Math.cos(r))*40;pts.push({x:p.x-hw,y:p.y-hh},{x:p.x+hw,y:p.y+hh})}});if(!state.custom)Object.values(state.nodePos).forEach(p=>pts.push({x:p.x-30,y:p.y-25},{x:p.x+30,y:p.y+25}));state.junctions.forEach(j=>pts.push({x:j.x-20,y:j.y-20},{x:j.x+20,y:j.y+20}));state.wires.forEach(w=>wireGeometry(w).forEach(p=>pts.push(p)));if(!pts.length)return {left:0,top:0,right:900,bottom:360};return {left:Math.min(...pts.map(p=>p.x)),top:Math.min(...pts.map(p=>p.y)),right:Math.max(...pts.map(p=>p.x)),bottom:Math.max(...pts.map(p=>p.y))}}
 function fitCanvasViewBox(expanded=false){const svg=$('#circuitSvg'),rect=svg.getBoundingClientRect(),bounds=canvasContentBounds(),pad=expanded?70:35,cx=(bounds.left+bounds.right)/2,cy=(bounds.top+bounds.bottom)/2;let width,height;if(expanded){const zoomOut=0.65;width=Math.max(rect.width/zoomOut,bounds.right-bounds.left+pad*2);height=Math.max(rect.height/zoomOut,bounds.bottom-bounds.top+pad*2)}else{const ratio=rect.width/(rect.height||360);width=bounds.right-bounds.left+pad*2;height=bounds.bottom-bounds.top+pad*2;if(width/height<ratio)width=height*ratio;else height=width/ratio}svg.setAttribute('viewBox',`${cx-width/2} ${cy-height/2} ${width} ${height}`)}
 function clampCanvas(value,axis,padding){const box=$('#circuitSvg').viewBox.baseVal,min=axis==='x'?box.x:box.y,max=axis==='x'?box.x+box.width:box.y+box.height;return Math.max(min+padding,Math.min(max-padding,value))}
 function openCanvas(){const overlay=$('#canvasOverlay');if(!overlay.hidden)return;state.previousBodyOverflow=document.body.style.overflow;$('#canvasControls').appendChild($('#drawToolbar'));$('#canvasStage').appendChild($('#board'));overlay.hidden=false;document.body.style.overflow='hidden';requestAnimationFrame(()=>{fitCanvasViewBox(true);renderCircuit()})}
-function closeCanvas(){const overlay=$('#canvasOverlay');if(overlay.hidden)return;if(state.wirePointer){state.wirePointer=null;state.pendingNodes=[]}state.wireDraft=null;overlay.hidden=true;$('#toolbarHome').insertAdjacentElement('afterend',$('#drawToolbar'));$('#canvasHome').insertAdjacentElement('afterend',$('#board'));document.body.style.overflow=state.previousBodyOverflow||'';requestAnimationFrame(()=>{fitCanvasViewBox(false);renderCircuit()})}
+function closeCanvas(){const overlay=$('#canvasOverlay');if(overlay.hidden)return;clearWireDraft();state.movePointer=null;state.pendingNodes=[];overlay.hidden=true;$('#toolbarHome').insertAdjacentElement('afterend',$('#drawToolbar'));$('#canvasHome').insertAdjacentElement('afterend',$('#board'));document.body.style.overflow=state.previousBodyOverflow||'';requestAnimationFrame(()=>{fitCanvasViewBox(false);renderCircuit()})}
 window.addEventListener('resize',()=>{if(!$('#canvasOverlay').hidden)requestAnimationFrame(()=>fitCanvasViewBox(true))});
 function setDeleteMode(){if(!state.custom){toast('初始示例可在下方元件表点击“删除”；新建电路后可直接在画布删除。');return}setCustomMode('delete')}
-function deletePart(id){const p=state.parts.find(x=>x.id===id);if(!p)return;state.parts=state.parts.filter(x=>x.id!==id);state.wires=state.wires.filter(w=>w.a!==p.a&&w.a!==p.b&&w.b!==p.a&&w.b!==p.b);state.pendingNodes=state.pendingNodes.filter(n=>n!==p.a&&n!==p.b);invalidateResults();renderParts();renderCircuit();toast(`${id} 已删除，相关导线已一并移除`)}
-function deleteJunction(id){const j=state.junctions.find(x=>x.id===id);if(!j)return;state.junctions=state.junctions.filter(x=>x.id!==id);state.wires=state.wires.filter(w=>w.a!==id&&w.b!==id);state.pendingNodes=state.pendingNodes.filter(n=>n!==id);if(state.wireDraft?.from===id)state.wireDraft=null;invalidateResults();renderCustomCircuit();toast(`${id==='0'?'GND':id} 接点和相关导线已删除`)}
+function removeConnectedWires(ids) {
+  const touches = wire => ids.includes(wire.a) || ids.includes(wire.b);
+  state.wires = state.wires.filter(wire => !touches(wire));
+  state.wireHistory = state.wireHistory.filter(edit =>
+    !edit.added.some(touches) && !edit.replaced.some(({wire}) => touches(wire)));
+  clearWireDraft();
+  state.pendingNodes = state.pendingNodes.filter(id => !ids.includes(id));
+}
+
+function deletePart(id) {
+  const part = state.parts.find(p => p.id === id);
+  if (!part) return;
+  state.parts = state.parts.filter(p => p !== part);
+  removeConnectedWires([part.a, part.b]);
+  invalidateResults();
+  renderParts();
+  renderCircuit();
+  toast(id + ' 及相连导线已删除');
+}
+
+function deleteJunction(id) {
+  state.junctions = state.junctions.filter(junction => junction.id !== id);
+  removeConnectedWires([id]);
+  invalidateResults();
+  renderCustomCircuit();
+  toast((id === '0' ? 'GND' : id) + ' 接点及相连导线已删除');
+}
 function rotatePart(id){const p=state.parts.find(x=>x.id===id);if(!p)return;p.rotation=((p.rotation||0)+90)%360;invalidateResults();renderCustomCircuit();toast(`${id} 已旋转 ${p.rotation}°`)}
 function stamp(a,b,conductance,A,z,gmap,terms,label,description){const ia=a==='0'?-1:gmap.get(a),ib=b==='0'?-1:gmap.get(b);if(ia>=0)A[ia][ia]+=conductance;if(ib>=0)A[ib][ib]+=conductance;if(ia>=0&&ib>=0){A[ia][ib]-=conductance;A[ib][ia]-=conductance}terms.push({label,description,lines:[`G = ${fmt(conductance)} S`,`在 A 中加入导纳 stamp：(${a}, ${b})`]})}
 function fmt(x){if(!Number.isFinite(x))return String(x);if(Math.abs(x)<1e-12)return '0';return Number(x.toPrecision(5)).toString()}
@@ -142,11 +581,21 @@ function renderEquation(){const {A,z,x,unknowns}=state.last,n=A.length;const row
 function renderResult(){const {x,nodes,vs,parts}=state.last;let rows=nodes.map((n,i)=>[`V(${n})`,`<b>${fmt(x[i])}</b> V`]);vs.forEach((p,k)=>rows.push([`I(${p.id})`,`<b>${fmt(x[nodes.length+k])}</b> A`]));const voltage=n=>n==='0'?0:(nodes.includes(n)?x[nodes.indexOf(n)]:null),branchRows=parts.map(p=>{const va=voltage(p.a),vb=voltage(p.b),v=va===null||vb===null?null:va-vb;let current=null,relation='';if(p.type==='R'){current=v===null?null:v/parseValue(p.value);relation=`I=V/R，R=${fmt(parseValue(p.value))} Ω`}else if(p.type==='I'){current=parseValue(p.value);relation='独立电流源，方向 a → b'}else if(p.type==='V'){const k=vs.findIndex(q=>q.id===p.id);current=k<0?null:x[nodes.length+k];relation='理想电压源支路电流，正方向 a → b'}else if(p.type==='L'||p.type==='S'){relation='直流等效为理想短路；支路电流未单独求解'}const power=v===null||current===null?null:v*current;return `<tr><td>${p.id}（${labels[p.type]}）</td><td>${v===null?'—':`${fmt(v)} V`}</td><td>${current===null?'—':`${fmt(current)} A`}</td><td>${power===null?'—':`${fmt(power)} W`}</td><td>${relation}</td></tr>`});$('#resultBox').innerHTML=`<table class="result-table"><thead><tr><th>变量</th><th style="text-align:right">数值</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</tbody></table><h3 class="analysis-subtitle">元件支路量（a → b）</h3><div class="table-wrap"><table class="result-table"><thead><tr><th>元件</th><th>电压 Vab</th><th>电流 Iab</th><th>吸收功率</th><th>计算关系</th></tr></thead><tbody>${branchRows.join('')}</tbody></table></div><p class="note">电压、电流按 a → b 参考方向；正功率表示元件吸收功率，负功率表示元件向电路供能。理想短路支路电流未由当前求解器单独计算。</p>`}
 function renderSteps(){const {terms,pivots,x,unknowns,floatingReference}=state.last;const items=[{label:'先看电路要找什么',description:`未知数一共 ${unknowns.length} 个：${unknowns.join('、')||'无'}。V 表示电压，I 表示电流。`,lines:[floatingReference?`没有接地，暂把节点 ${floatingReference} 当作 0 V 起点。`:'有接地时，以 GND（节点 0）作为 0 V 起点。','直流下：电容当作断开，电感和闭合开关当作导线。']},...terms.map(t=>({label:`${t.label} 怎么参与计算`,description:t.description,lines:t.lines})),{label:'把电路变成方程',description:'每个节点的流入电流和流出电流相等；电源还会提供电压或电流条件。把这些关系排成一张系数表。',lines:[`A × x = z；本例有 ${state.last.A.length} 条方程。`,`A 是系数，x 是要求的电压/电流，z 是电源给定值。`]}, {label:'解方程并检查结果',description:'计算机用高斯消元逐步整理方程：先消去同一未知量，再解出剩余未知量。',lines:[`整理了 ${pivots.length} 步。`,`结果：${x.map((v,i)=>`${unknowns[i]} = ${fmt(v)}`).join('；')}`]}];$('#stepsBox').innerHTML=items.map((s,i)=>`<div class="step"><div class="step-n">${i+1}</div><div><h3>${s.label}</h3><p>${s.description}<br>${s.lines.map(l=>`<code>${l}</code>`).join('<br>')}</p></div></div>`).join('')}
 function addPart(){const type=$('#newType').value,id=nextPartId(type),value=type==='S'?'open':$('#newValue').value.trim()||'1k';if(state.custom)state.parts.push({id,type,a:`${id}.a`,b:`${id}.b`,value,state:'open',x:350,y:130});else state.parts.push({id,type,a:'n1',b:'0',value,state:'open'});invalidateResults();renderParts();renderCircuit()}
-function reset(){state.parts=[{id:'V1',type:'V',a:'n1',b:'0',value:'12',state:'closed'},{id:'R1',type:'R',a:'n1',b:'n2',value:'1k',state:'closed'},{id:'R2',type:'R',a:'n2',b:'0',value:'2k',state:'closed'},{id:'R3',type:'R',a:'n2',b:'0',value:'3k',state:'closed'},{id:'S1',type:'S',a:'n1',b:'n2',value:'open',state:'open'}];state.nodePos={n1:{x:160,y:82},n2:{x:495,y:82},'0':{x:325,y:218}};state.wires=[];state.wireDraft=null;state.junctions=[];state.custom=false;state.drawMode='connect';state.pendingNodes=[];state.last=null;$('#analysisType').value='dc';renderParts();renderCircuit();$('#solveStatus').textContent='等待运行';$('#unknownCount').textContent='—';$('#equationBox').textContent='点击「运行分析」生成矩阵方程 Ax = z。';$('#resultBox').innerHTML='<div class="empty">运行分析后显示节点电压与支路电流</div>';$('#stepsBox').innerHTML='<div class="empty">完成一次分析后，这里会逐步解释每个元件如何写入矩阵。</div>'}
+function reset(){clearWireDraft();state.movePointer=null;state.wireHistory=[];state.parts=[{id:'V1',type:'V',a:'n1',b:'0',value:'12',state:'closed'},{id:'R1',type:'R',a:'n1',b:'n2',value:'1k',state:'closed'},{id:'R2',type:'R',a:'n2',b:'0',value:'2k',state:'closed'},{id:'R3',type:'R',a:'n2',b:'0',value:'3k',state:'closed'},{id:'S1',type:'S',a:'n1',b:'n2',value:'open',state:'open'}];state.nodePos={n1:{x:160,y:82},n2:{x:495,y:82},'0':{x:325,y:218}};state.wires=[];state.junctions=[];state.custom=false;state.drawMode='connect';state.pendingNodes=[];state.last=null;$('#analysisType').value='dc';renderParts();renderCircuit();$('#solveStatus').textContent='等待运行';$('#unknownCount').textContent='—';$('#equationBox').textContent='点击「运行分析」生成矩阵方程 Ax = z。';$('#resultBox').innerHTML='<div class="empty">运行分析后显示节点电压与支路电流</div>';$('#stepsBox').innerHTML='<div class="empty">完成一次分析后，这里会逐步解释每个元件如何写入矩阵。</div>'}
 $('#addBtn').addEventListener('click',addPart);$('#solveBtn').addEventListener('click',runAnalysis);$('#resetBtn').addEventListener('click',reset);$('#showDc').addEventListener('click',()=>$('#equationBox').scrollIntoView({behavior:'smooth',block:'center'}));$('#showExamples').addEventListener('click',()=>toast('点击右上方“恢复示例”载入预设分压电路。'));$('#showAbout').addEventListener('click',()=>toast('输入节点名并设置元件值，点击运行分析查看 MNA 组装过程。'));
 $('#placeMode').addEventListener('click',()=>setCustomMode('place'));$('#wireMode').addEventListener('click',()=>setCustomMode('wire'));$('#junctionMode').addEventListener('click',()=>setCustomMode('junction'));$('#groundMode').addEventListener('click',()=>setCustomMode('ground'));$('#moveMode').addEventListener('click',()=>setCustomMode('move'));$('#rotateMode').addEventListener('click',()=>setCustomMode('rotate'));$('#deleteMode').addEventListener('click',setDeleteMode);$('#undoWire').addEventListener('click',undoWire);$('#newCircuit').addEventListener('click',startNewCircuit);
 $('#expandCanvas').addEventListener('click',openCanvas);$('#closeCanvas').addEventListener('click',closeCanvas);
-$('#drawType').addEventListener('change',()=>{state.lastPlacedPartId=null;updateParameterPrompt()});$('#drawValue').addEventListener('change',updateLastPlacedValue);$('#drawUnit').addEventListener('change',updateLastPlacedValue);$('#drawState').addEventListener('change',updateLastPlacedValue);document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#canvasOverlay').hidden){closeCanvas();return}if(e.key==='Escape'&&(state.pendingNodes.length||state.wirePointer||state.wireDraft)){state.pendingNodes=[];state.wirePointer=null;state.wireDraft=null;if(state.custom)renderCustomCircuit();else renderCircuit()}});
+$('#drawType').addEventListener('change',()=>{state.lastPlacedPartId=null;updateParameterPrompt()});$('#drawValue').addEventListener('change',updateLastPlacedValue);$('#drawUnit').addEventListener('change',updateLastPlacedValue);$('#drawState').addEventListener('change',updateLastPlacedValue);
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  if (state.wireDraft || state.wirePointer || state.pendingNodes.length) {
+    clearWireDraft();
+    state.pendingNodes = [];
+    renderCircuit();
+  } else if (!$('#canvasOverlay').hidden) {
+    closeCanvas();
+  }
+});
 document.querySelectorAll('.analysis-tabs button').forEach(btn=>btn.addEventListener('click',()=>{document.querySelectorAll('.analysis-tabs button').forEach(x=>x.classList.remove('active'));btn.classList.add('active');state.method=btn.dataset.method;$('#analysisHint').textContent=state.method==='mna'?'当前求解器使用改进节点法。直流时电容开路、电感视为短路；开关按当前状态处理。':`${btn.textContent}用于展示方法对比入口；当前计算内核统一采用 MNA。`}));
 $('#analysisType').addEventListener('change',e=>{$('#acControls').hidden=e.target.value!=='ac';$('#analysisHint').textContent=e.target.value==='dc'?'直流时电容开路、电感视为短路；开关按当前状态处理。':`交流分析使用复数 MNA，按峰值相量计算；电容和电感按频率换算复导纳。`;if(state.last)invalidateResults()});
 updateParameterPrompt();renderParts();renderCircuit();
