@@ -131,3 +131,24 @@ test('circuit files preserve voltage waveform data and reject an invalid AC peak
   file.parts[0].ac.amplitude = -3;
   assert.throws(() => readCircuitFile(file),/电路文件/);
 });
+
+test('an explicit source type contributes voltage only in its selected analysis mode', () => {
+  const {state,prepareCircuit,solveCircuit,readCircuitFile} = model();
+  const file = {
+    format:'transparent-spice', version:1, custom:false, wires:[], junctions:[],
+    settings:{analysisType:'ac',acFrequency:'1600'},
+    parts:[{id:'V1',type:'V',a:'n1',b:'0',value:'0',sourceMode:'ac',ac:{waveform:'sin',amplitude:5,phase:0}}]
+  };
+  const restored = readCircuitFile(file);
+  Object.assign(state,restored);
+  assert.equal(restored.settings.acFrequency,'1600');
+  assert.equal(state.parts[0].sourceMode,'ac');
+  assert.equal(solveCircuit(prepareCircuit('ac'),1600).x[0].im,-5);
+  assert.equal(solveCircuit(prepareCircuit('dc')).x[0],0);
+  file.parts[0].sourceMode = 'dc';
+  file.parts[0].value = '6';
+  delete file.parts[0].ac;
+  Object.assign(state, readCircuitFile(file));
+  assert.equal(solveCircuit(prepareCircuit('dc')).x[0],6);
+  assert.equal(solveCircuit(prepareCircuit('ac'),1600).x[0].re,0);
+});

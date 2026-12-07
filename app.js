@@ -32,8 +32,17 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
 }
 function validNode(s){return /^([a-zA-Z][\w.-]*|0)$/.test(s)}
+function partParametersMarkup(part) {
+  if (part.type === 'S') {
+    return `<select class="value state"><option value="closed" ${part.state==='closed'?'selected':''}>闭合</option><option value="open" ${part.state==='open'?'selected':''}>断开</option></select>`;
+  }
+  if (part.type === 'V' && part.sourceMode === 'ac') {
+    return `<button class="btn edit-ac" type="button" data-edit-source="${part.id}" aria-label="编辑 ${part.id} 的交流参数">${fmt(part.ac.amplitude)} V~ · ${fmt($('#acFrequency').valueAsNumber)} Hz</button>`;
+  }
+  return `<input class="value" value="${escapeHtml(part.value)}" aria-label="${labels[part.type]}参数">`;
+}
 function renderParts(){
-  $('#partsBody').innerHTML=state.parts.map((p,i)=>`<tr data-i="${i}"><td class="id">${p.id}</td><td><select class="type">${Object.entries(labels).map(([k,v])=>`<option value="${k}" ${p.type===k?'selected':''}>${v}</option>`).join('')}</select></td><td><input class="end node-a" value="${escapeHtml(p.a)}" aria-label="节点 a" ${state.custom?'readonly title="自定义画布中通过导线决定连接"':''}></td><td><input class="end node-b" value="${escapeHtml(p.b)}" aria-label="节点 b" ${state.custom?'readonly title="自定义画布中通过导线决定连接"':''}></td><td>${p.type==='S'?`<select class="value state"><option value="closed" ${p.state==='closed'?'selected':''}>闭合</option><option value="open" ${p.state==='open'?'selected':''}>断开</option></select>`:`<input class="value" value="${escapeHtml(p.value)}" aria-label="${labels[p.type]}参数">`}</td><td><button class="del" title="删除 ${p.id}" aria-label="删除 ${p.id}">删除</button></td></tr>`).join('');
+  $('#partsBody').innerHTML=state.parts.map((p,i)=>`<tr data-i="${i}"><td class="id">${p.id}</td><td><select class="type">${Object.entries(labels).map(([k,v])=>`<option value="${k}" ${p.type===k?'selected':''}>${v}</option>`).join('')}</select></td><td><input class="end node-a" value="${escapeHtml(p.a)}" aria-label="节点 a" ${state.custom?'readonly title="自定义画布中通过导线决定连接"':''}></td><td><input class="end node-b" value="${escapeHtml(p.b)}" aria-label="节点 b" ${state.custom?'readonly title="自定义画布中通过导线决定连接"':''}></td><td>${partParametersMarkup(p)}</td><td><button class="del" title="删除 ${p.id}" aria-label="删除 ${p.id}">删除</button></td></tr>`).join('');
   $('#partsBody').querySelectorAll('tr').forEach((tr,i)=>{
     const update = () => {
       const p = state.parts[i];
@@ -42,7 +51,7 @@ function renderParts(){
       if (p.type === 'S') {
         p.state = tr.querySelector('.state').value;
         p.value = p.state;
-      } else {
+      } else if (!(p.type === 'V' && p.sourceMode === 'ac')) {
         const input = tr.querySelector('input.value');
         p.value = input.value.trim();
         const valid = Number.isFinite(partValue(p.type, p.value));
@@ -53,7 +62,18 @@ function renderParts(){
       invalidateResults();
       renderCircuit();
     };
-    tr.querySelector('.type').addEventListener('change',e=>{const p=state.parts[i];p.type=e.target.value;p.state='closed';if(p.type==='S')p.value=p.state;else if(!Number.isFinite(partValue(p.type,p.value)))p.value='1';invalidateResults();renderParts();renderCircuit()});
+    tr.querySelector('.type').addEventListener('change', e => {
+      const p = state.parts[i];
+      p.type = e.target.value;
+      p.state = 'closed';
+      if (p.type !== 'V') { delete p.sourceMode; delete p.ac; }
+      if (p.type === 'S') p.value = p.state;
+      else if (!Number.isFinite(partValue(p.type,p.value))) p.value = '1';
+      invalidateResults();
+      renderParts();
+      renderCircuit();
+    });
+    tr.querySelector('.edit-ac')?.addEventListener('click',() => openPartDialog(state.parts[i]));
     tr.querySelectorAll('input,select').forEach(el=>{if(!el.classList.contains('type'))el.addEventListener('change',update)});tr.querySelector('.del').addEventListener('click',()=>deletePart(state.parts[i].id));
   });
 }
@@ -708,6 +728,17 @@ function wireGeometry(wire) {
   return distinctWirePoints(points);
 }
 
+function updateParameterFields() {
+  const type = state.partDialog.part.type;
+  const ac = type === 'V' && $('#voltageModeAC').checked;
+  const numeric = type !== 'S' && !ac;
+  $('#placementValueFields').hidden = !numeric;
+  $('#placementValue').disabled = $('#placementUnit').disabled = !numeric;
+  const fields = $('#voltageACFields');
+  fields.hidden = fields.disabled = !ac;
+  $('#placementError').hidden = true;
+}
+
 function openPartDialog(part, isNew = false) {
   const dialog = $('#placementDialog');
   const isSwitch = part.type === 'S';
@@ -719,20 +750,23 @@ function openPartDialog(part, isNew = false) {
   $('#placementTitle').textContent = (isNew ? '放置 ' : '编辑 ') + part.id + ' · ' + labels[part.type];
   $('#savePart').textContent = isNew ? '确认放置' : '保存修改';
   $('#placementDirection').value = String(part.rotation || 0);
-  $('#placementValueFields').hidden = isSwitch;
   $('#placementSwitchFields').hidden = !isSwitch;
-  const acFields = $('#voltageACFields');
-  acFields.hidden = acFields.disabled = !isVoltage;
+  const modeFields = $('#voltageModeFields');
+  modeFields.hidden = modeFields.disabled = !isVoltage;
   if (isVoltage) {
     const {waveform, amplitude, phase} = part.ac ?? defaultVoltageAC;
+    const hasLegacyAC = waveform === 'sin' || amplitude !== null || phase !== 0;
+    const acMode = part.sourceMode ? part.sourceMode === 'ac'
+      : hasLegacyAC || (isNew && $('#analysisType').value !== 'dc');
+    const signedValue = parseValue(part.value, 'V');
+    $('#voltageModeAC').checked = acMode;
+    $('#voltageModeDC').checked = !acMode;
     $('#voltageWaveform').value = waveform;
-    $('#voltageAmplitude').value = amplitude ?? '';
-    $('#voltagePhase').value = phase;
+    $('#voltageAmplitude').value = amplitude ?? (Number.isFinite(signedValue) ? Math.abs(signedValue) : '');
+    $('#voltagePhase').value = amplitude === null && signedValue < 0 ? phase % 360 + 180 : phase;
+    $('#voltageFrequency').value = $('#acFrequency').value;
   }
-  $('#placementError').hidden = true;
   input.value = '';
-  input.disabled = isSwitch;
-  unit.disabled = isSwitch;
   if (isSwitch) {
     $('#placementSwitchLabel').textContent = isNew ? '初始状态' : '开关状态';
     $('#placementSwitch').value = isNew ? 'open' : part.state;
@@ -751,10 +785,17 @@ function openPartDialog(part, isNew = false) {
     if (!isNew && Number.isFinite(value)) input.value = String(value / scale);
     if (isNew && isVoltage) input.value = '0';
   }
+  updateParameterFields();
   if (isNew) renderCustomCircuit();
   dialog.showModal();
-  (isSwitch ? $('#placementSwitch') : input).focus();
-  if ((!isNew && !isSwitch) || isVoltage) input.select();
+  if (isSwitch) $('#placementSwitch').focus();
+  else if (isVoltage && $('#voltageModeAC').checked) {
+    $('#voltageFrequency').focus();
+    $('#voltageFrequency').select();
+  } else {
+    input.focus();
+    if (!isNew || isVoltage) input.select();
+  }
 }
 
 function closePartDialog(save) {
@@ -771,30 +812,37 @@ function closePartDialog(save) {
     invalidateResults();
     renderParts();
   }
-  if (isNew || save) renderCustomCircuit();
-  if (!isNew) $(`#circuitSvg [data-part="${part.id}"]`)?.focus({preventScroll:true});
+  if (isNew || save) renderCircuit();
+  if (!isNew) {
+    const control = $(`#circuitSvg [data-part="${part.id}"]`) ?? $(`[data-edit-source="${part.id}"]`);
+    control?.focus({preventScroll:true});
+  }
 }
 
 function confirmPartDialog(event) {
   event.preventDefault();
   const part = state.partDialog?.part;
   if (!part) return;
-  let ac;
-  if (part.type === 'V') {
-    const amplitude = $('#voltageAmplitude');
-    ac = {
+  if (part.type === 'V' && $('#voltageModeAC').checked) {
+    const frequency = $('#voltageFrequency').valueAsNumber;
+    const ac = {
       waveform:$('#voltageWaveform').value,
-      amplitude:amplitude.value === '' ? null : amplitude.valueAsNumber,
+      amplitude:$('#voltageAmplitude').valueAsNumber,
       phase:$('#voltagePhase').valueAsNumber
     };
-    if (!validVoltageAC(ac)) {
+    if (!validFrequency(frequency) || !validVoltageAC(ac)) {
       const error = $('#placementError');
-      error.textContent = `${part.id} 的交流峰值须为非负数，相位须为有效数值。`;
+      error.textContent = `${part.id} 的频率须大于 0，峰值须为非负数，相位须为有效数值。`;
       error.hidden = false;
       return;
     }
-  }
-  if (part.type === 'S') {
+    part.sourceMode = 'ac';
+    part.ac = ac;
+    part.value = '0';
+    $('#acFrequency').value = String(frequency);
+    if ($('#analysisType').value === 'dc') $('#analysisType').value = 'ac';
+    syncAnalysisSettings();
+  } else if (part.type === 'S') {
     part.state = $('#placementSwitch').value;
     part.value = part.state;
   } else {
@@ -810,14 +858,17 @@ function confirmPartDialog(event) {
       return;
     }
     if (number !== parseValue(part.value, part.type) / scale) part.value = String(amount);
+    if (part.type === 'V') {
+      part.sourceMode = 'dc';
+      delete part.ac;
+    }
   }
-  if (ac) part.ac = ac;
   setPartRotation(part, Number($('#placementDirection').value));
   closePartDialog(true);
 }
 function displayPartValue(p) {
   if (p.type === 'S') return p.state;
-  if (p.type === 'V' && p.ac && $('#analysisType').value !== 'dc') {
+  if (p.type === 'V' && p.ac && (p.sourceMode === 'ac' || $('#analysisType').value !== 'dc')) {
     const amplitude = p.ac.amplitude ?? parseValue(p.value, 'V');
     if (Number.isFinite(amplitude)) return `${fmt(Math.abs(amplitude))} V~`;
   }
@@ -993,7 +1044,9 @@ function prepareCircuit(type) {
     if (part.type !== 'V') return {...part, number};
     const ac = part.ac ?? defaultVoltageAC;
     if (type === 'ac' && !validVoltageAC(ac)) throw Error(`${part.id} 的交流源参数无效。`);
-    return {...part, number, voltage:type==='ac' ? voltagePhasor(ac,number) : cx(number)};
+    const active = !part.sourceMode || part.sourceMode === type;
+    const voltage = active ? (type === 'ac' ? voltagePhasor(ac,number) : cx(number)) : cx();
+    return {...part, number, voltage};
   });
   const parent = new Map();
   for (const {a,b} of [...parts, ...state.wires]) {
@@ -1428,13 +1481,15 @@ function readCircuitFile(data) {
         || !Object.hasOwn(labels,p.type) || typeof p.value!=='string' || p.value.length>100
         || typeof p.a!=='string' || typeof p.b!=='string' || !validNode(p.a) || !validNode(p.b)
         || (p.type==='S' && !['open','closed'].includes(p.state))
-        || (p.type==='V' && p.ac!==undefined && !validVoltageAC(p.ac))
+        || (p.type==='V' && (p.ac!==undefined && !validVoltageAC(p.ac)
+          || p.sourceMode!==undefined && !['dc','ac'].includes(p.sourceMode)
+          || p.sourceMode==='ac' && !Number.isFinite(p.ac?.amplitude)))
         || (custom && (!point(p) || p.a!==`${p.id}.a` || p.b!==`${p.id}.b`
           || ![0,90,180,270].includes(p.rotation ?? 0)))) invalid();
     ids.add(p.id);
     contacts.add(p.a).add(p.b);
-    const {id,type,a,b,value,state,x,y,rotation,ac} = p;
-    return {id,type,a,b,value,state,x,y,rotation,ac:type==='V' && ac ? {
+    const {id,type,a,b,value,state,x,y,rotation,ac,sourceMode} = p;
+    return {id,type,a,b,value,state,x,y,rotation,sourceMode:type==='V' ? sourceMode : undefined,ac:type==='V' && ac ? {
       waveform:ac.waveform, amplitude:ac.amplitude, phase:ac.phase
     } : undefined};
   });
@@ -1488,9 +1543,11 @@ function syncAnalysisSettings() {
   const type = $('#analysisType').value;
   $('#acControls').hidden = type!=='ac';
   $('#sweepControls').hidden = type!=='sweep';
-  $('#analysisHint').textContent = type==='dc'
-    ? '直流时电容开路、电感视为短路。'
-    : '频率由本次分析统一设置。可在各电压源中编辑交流波形、峰值和相位。';
+  $('#analysisHint').textContent = {
+    dc:'直流时电容开路、电感视为短路。',
+    ac:'可在这里或交流电压源的参数窗口修改共用频率。',
+    sweep:'扫频采用这里的起止频率，计算输出节点电压与输入节点电压之比。'
+  }[type];
   refreshSweepNodes();
 }
 function renderACSteps(){const {terms,pivots,x,unknowns,frequency,floatingReference}=state.last,items=[{label:'先看频率和未知数',description:`交流频率为 ${fmt(frequency)} Hz。结果里的电压、电流会同时显示大小和相位。`,lines:[`需要求 ${unknowns.length} 个未知数：${unknowns.join('、')}`,floatingReference?`没有接地，暂把节点 ${floatingReference} 作为 0 V 起点。`:'以 GND（节点 0）作为 0 V 起点。']},...terms.map(t=>({label:`${t.label} 怎么参与计算`,description:t.description,lines:t.lines})),{label:'整理交流方程',description:'把电阻、电容、电感和电源的关系放进方程组。交流电容和电感的作用会随频率变化。',lines:[`A × x = z；本例有 ${state.last.A.length} 条方程。`,`系数包含实部和虚部，用来记录相位差。`]},{label:'解出大小和相位',description:'计算机逐步整理复数方程，得到每个节点的电压和每个电压源的电流。',lines:[`整理了 ${pivots.length} 步。`,`结果：${x.map((v,i)=>`${unknowns[i]} = ${cfmt(v)}`).join('；')}`]}];$('#stepsBox').innerHTML=items.map((s,i)=>`<div class="step"><div class="step-n">${i+1}</div><div><h3>${s.label}</h3><p>${s.description}<br>${s.lines.map(l=>`<code>${l}</code>`).join('<br>')}</p></div></div>`).join('')}
@@ -1509,6 +1566,7 @@ $('#drawType').addEventListener('change', event => {
 });
 $('#placementForm').addEventListener('submit', confirmPartDialog);
 $('#placementValue').addEventListener('input', () => { $('#placementError').hidden = true; });
+$('#voltageModeFields').addEventListener('change', updateParameterFields);
 $('#voltageACFields').addEventListener('input', () => { $('#placementError').hidden = true; });
 $('#placementDirection').addEventListener('change', event => {
   if (!state.partDialog?.isNew) return;
@@ -1541,7 +1599,10 @@ $('#analysisType').addEventListener('change', () => {
   renderCircuit();
 });
 for (const id of ['acFrequency','sweepStart','sweepStop','sweepCount']) {
-  document.getElementById(id).addEventListener('input', () => invalidateResults(false));
+  document.getElementById(id).addEventListener('input', () => {
+    invalidateResults(false);
+    if (id === 'acFrequency') renderParts();
+  });
 }
 for (const id of ['sweepInput','sweepOutput']) {
   document.getElementById(id).addEventListener('change', () => invalidateResults(false));
