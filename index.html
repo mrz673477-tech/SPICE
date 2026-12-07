@@ -20,6 +20,38 @@
     .point-hit.wire-target,.junction-hit.wire-target circle{fill:#2563eb!important;stroke:#fff!important;stroke-width:3}
     .custom-wire.wire-target{stroke:#2563eb;stroke-width:3}
     .wire-draft-fixed{pointer-events:none}
+    .wire-ready .custom-wire{cursor:crosshair;touch-action:none}
+    .wire-snap-marker{fill:#fff;stroke:#2563eb;stroke-width:2;pointer-events:none}
+    .wire-preview.wire-draft-tail{stroke-width:2;opacity:.45}
+    .draw-hint{flex:0 0 100%;margin-left:0}
+    #circuitSvg{-webkit-user-select:none;user-select:none}
+    .part-value-hit{pointer-events:none}
+    .part-edit-icon{visibility:hidden;fill:#2156c0;font-size:12px}
+    .edit-ready .part-value-hit{pointer-events:auto;cursor:pointer}
+    .edit-ready .part-hit:focus-visible{outline:none}
+    .edit-ready:not(.dragging-part) .part-hit:is(:hover,:focus-visible) .part-outline{stroke:#6c9cff;stroke-width:1.5}
+    .edit-ready:not(.dragging-part) .part-hit:is(:hover,:focus-visible) .part-value{fill:#2156c0;text-decoration:underline}
+    .edit-ready:not(.dragging-part) .part-hit:is(:hover,:focus-visible) .part-edit-icon{visibility:visible}
+    .part-rotate{opacity:0;pointer-events:none;cursor:pointer}
+    .edit-ready:not(.dragging-part) .circuit-part:is(:hover,.rotation-hover,:has(:focus-visible)) > .part-rotate{opacity:1;pointer-events:auto}
+    .part-rotate circle{fill:white;stroke:#6c9cff;stroke-width:1.4}
+    .part-rotate text{fill:#2156c0;font:700 17px "Segoe UI Symbol",sans-serif;pointer-events:none}
+    .part-rotate:focus-visible{outline:none}
+    .part-rotate:is(:hover,:focus-visible) circle{fill:#e9f1ff;stroke:#2156c0}
+    .analysis-fields{display:grid;gap:9px;margin-top:12px;font-size:14px}
+    .analysis-fields[hidden],.probe-controls[hidden]{display:none}
+    .sweep-fields{grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}
+    .analysis-fields label{display:grid;gap:4px;min-width:0}
+    .analysis-fields input,.analysis-fields select{min-width:0;width:100%;border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+    .probe-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+    #waveChoices{display:flex;gap:5px 10px;flex-wrap:wrap}
+    #waveChoices label{display:inline-flex;gap:4px;align-items:center;cursor:pointer;font-size:13px}
+    .trace-key{width:10px;height:3px;background:var(--trace-color)}
+    .probe-mode{cursor:crosshair}
+    .probe-mode .probe-selected,.probe-mode .probe-selected circle{fill:#e7f0ff;stroke:#2563eb;stroke-width:3}
+    .wave-reference{stroke:#aab6c5;stroke-width:1.2;stroke-dasharray:4 4}
+    .parts input[aria-invalid=true]{border-color:var(--red)}
+    .actions{flex-wrap:wrap;justify-content:flex-end}
     .ac-controls{display:flex;align-items:center;gap:7px;margin-top:11px;font-size:11px;color:#556477}.ac-controls[hidden]{display:none}.ac-controls input{width:105px;border:1px solid var(--line);border-radius:6px;padding:6px 8px}.ac-controls span{margin-left:6px;color:#8290a0;font-size:10px}.wave-svg{width:100%;height:220px;display:block}.wave-grid{stroke:#e8edf4;stroke-width:1}.wave-axis{stroke:#aab6c5;stroke-width:1}.wave-line{fill:none;stroke:#2563eb;stroke-width:2.5}.wave-label{font:11px Inter,"Microsoft YaHei",sans-serif;fill:#68778b}
   @media(max-width:620px){.draw-toolbar .btn,.draw-toolbar select{min-height:40px}.page-title .actions .btn{min-height:40px}.analysis-tabs{flex-wrap:wrap}}
     .page-title{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
@@ -32,9 +64,17 @@
     .placement-dialog::backdrop{background:#17243755}
     .placement-dialog h2{margin:0 0 16px;font-size:17px}
     .placement-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(76px,auto);gap:6px 10px}
-    .placement-fields label,.placement-switch{font-weight:600}
+    .placement-fields label,.placement-select{font-weight:600}
     .placement-fields input,.placement-dialog select{width:100%;min-width:0;min-height:42px;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:white;color:var(--ink);font-size:16px}
-    .placement-switch select{display:block;margin-top:6px}
+    .placement-select{display:block}
+    .placement-select select{display:block;margin-top:6px}
+    .placement-direction{margin-top:12px}
+    .voltage-ac{margin:14px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;min-width:0}
+    .voltage-ac legend{padding:0 5px;font-weight:600}
+    .voltage-ac-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+    .voltage-ac-grid label{display:grid;gap:3px}
+    .voltage-ac-waveform{grid-column:1 / -1}
+    .voltage-ac .note{margin:8px 0 0;font-size:12px;color:var(--muted)}
     .placement-dialog [hidden]{display:none}
     .placement-error{color:#b42318;margin:8px 0 0;font-size:12px}
     .placement-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
@@ -51,24 +91,34 @@
       <header class="page-title">
         <h1>透明 SPICE</h1>
         <div class="actions">
+          <button class="btn" id="saveCircuit">保存电路</button>
+          <button class="btn" id="openCircuit">打开电路</button>
+          <input id="circuitFile" type="file" accept=".json,application/json" hidden>
           <button class="btn" id="resetBtn">恢复示例</button>
           <button class="btn primary" id="solveBtn">运行分析</button>
         </div>
       </header>
       <div class="grid">
         <section class="stack">
-          <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">1</span><h2>自定义电路画布</h2></div></div><div class="card-body"><div id="toolbarHome"></div><div class="draw-toolbar" id="drawToolbar"><select id="drawType" aria-label="器件类型"><option value="">＋ 选择器件</option><option value="R">电阻 R</option><option value="C">电容 C</option><option value="L">电感 L</option><option value="V">电压源 V</option><option value="I">电流源 I</option><option value="S">开关 S</option></select><button class="btn" id="wireMode">连导线</button><button class="btn" id="junctionMode">● 接点</button><button class="btn" id="groundMode">⏚ GND</button><button class="btn" id="moveMode">↖ 移动</button><button class="btn" id="rotateMode">⟳ 旋转</button><button class="btn" id="deleteMode">⌫ 删除</button><button class="btn" id="undoWire">撤销导线</button><button class="btn" id="newCircuit">新建电路</button><span class="draw-hint" id="drawHint">选择工具开始绘制</span></div><div class="canvas-actions"><button class="btn" id="expandCanvas">⛶ 放大画布</button></div><div id="canvasHome"></div><div class="circuit-board" id="board"><svg id="circuitSvg" viewBox="0 0 900 360" role="img" aria-label="自定义电路画布"></svg></div><div class="circuit-caption"><span>点起始端子后，首段可朝上、下、左、右。点空白固定一段，再转 90°。点目标端子或导线接上。</span><span id="nodeCount">—</span></div></div></div>
+          <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">1</span><h2>自定义电路画布</h2></div></div><div class="card-body"><div id="toolbarHome"></div><div class="draw-toolbar" id="drawToolbar"><select id="drawType" aria-label="器件类型"><option value="">＋ 选择器件</option><option value="R">电阻 R</option><option value="C">电容 C</option><option value="L">电感 L</option><option value="V">电压源 V</option><option value="I">电流源 I</option><option value="S">开关 S</option></select><button class="btn" id="wireMode">连导线</button><button class="btn" id="junctionMode">● 接点</button><button class="btn" id="groundMode">⏚ GND</button><button class="btn" id="moveMode">↖ 移动</button><button class="btn" id="deleteMode">⌫ 删除</button><button class="btn" id="undoWire">撤销导线</button><button class="btn" id="newCircuit">新建电路</button><span class="draw-hint" id="drawHint">选择工具开始绘制</span></div><div class="canvas-actions"><button class="btn" id="expandCanvas">⛶ 放大画布</button></div><div id="canvasHome"></div><div class="circuit-board" id="board"><svg id="circuitSvg" viewBox="0 0 900 360" role="group" aria-label="自定义电路画布"></svg></div><div class="circuit-caption"><span>点端子起线，再点端子、接点或导线完成连接。拖动器件本体可移位。</span><span id="nodeCount">—</span></div></div></div>
           <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">2</span><h2>元件与连接</h2></div><small>可直接编辑参数与节点</small></div><div class="card-body"><div class="table-wrap"><table class="parts"><thead><tr><th>元件</th><th>类型</th><th>节点 a</th><th>节点 b</th><th>参数 / 状态</th><th></th></tr></thead><tbody id="partsBody"></tbody></table></div></div></div>
         </section>
         <section class="stack">
-          <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">3</span><h2>分析设置</h2></div><select class="select-field" id="analysisType"><option value="dc">直流工作点</option><option value="ac">交流相量</option></select></div><div class="card-body"><div class="analysis-tabs"><button class="active" data-method="mna">改进节点法 MNA</button><button data-method="nodal">节点电压法</button><button data-method="mesh">网孔法</button></div><div class="ac-controls" id="acControls" hidden>频率 <input id="acFrequency" type="number" min="0.001" step="any" value="1000"> Hz <span>独立源按峰值相量、0° 初相位计算</span></div><div class="note" id="analysisHint">直流时电容开路、电感视为短路；开关按当前状态处理。</div></div></div>
+          <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">3</span><h2>分析设置</h2></div><select class="select-field" id="analysisType"><option value="dc">直流工作点</option><option value="ac">交流相量</option><option value="sweep">交流扫频</option></select></div><div class="card-body"><div class="analysis-tabs"><button class="active" data-method="mna">改进节点法 MNA</button><button data-method="nodal">节点电压法</button><button data-method="mesh">网孔法</button></div><div class="analysis-fields" id="acControls" hidden><label>频率 (Hz)<input id="acFrequency" type="number" min="0" step="any" value="1000"></label></div>
+            <div class="analysis-fields sweep-fields" id="sweepControls" hidden>
+              <label>起始频率 (Hz)<input id="sweepStart" type="number" min="0" step="any" value="10"></label>
+              <label>结束频率 (Hz)<input id="sweepStop" type="number" min="0" step="any" value="100000"></label>
+              <label>采样点数<input id="sweepCount" type="number" min="2" max="401" step="1" value="101"></label>
+              <label>输入节点<select id="sweepInput"></select></label>
+              <label>输出节点<select id="sweepOutput"></select></label>
+            </div><div class="note" id="analysisHint">直流时电容开路、电感视为短路；开关按当前状态处理。</div></div></div>
           <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">4</span><h2>方程组与求解</h2></div><small id="solveStatus">等待运行</small></div><div class="card-body"><div class="solve-summary"><div class="metric"><span>要计算的数字</span><b id="unknownCount">—</b></div><div class="metric"><span>计算方式</span><b>逐步整理方程</b></div></div><div class="equation" id="equationBox">点击「运行分析」查看方程和计算结果。</div><div class="note" style="margin:8px 0 0">V 是电压，I 是电流；下面会用简单步骤说明每个元件如何影响结果。</div></div></div>
           <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">5</span><h2>数值结果</h2></div><small id="resultCaption">单位：V / A</small></div><div class="card-body" id="resultBox"><div class="empty">运行分析后显示节点电压与支路电流</div></div></div>
-          <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">6</span><h2>波形</h2></div><small id="plotCaption">时域显示</small></div><div class="card-body"><div id="wavePlot" class="empty">运行分析后绘制节点电压波形</div></div></div>
+          <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">6</span><h2>波形与波特图</h2></div><small id="plotCaption">等待分析</small></div><div class="card-body"><div class="probe-controls"><button class="btn" id="probeToggle" type="button" aria-pressed="false" hidden>从画布选测点</button><div id="waveChoices"></div></div><div id="wavePlot" class="empty">运行分析后绘制节点电压波形</div></div></div>
           <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">7</span><h2>一步一步看懂</h2></div><small>电路 → 方程 → 结果</small></div><div class="card-body"><div class="steps" id="stepsBox"><div class="empty">运行分析后，会用简单步骤解释电路怎样变成方程并得到结果。</div></div></div></div>
         </section>
       </div>
-      <p class="note">教学原型 · 支持直流工作点和单频交流相量分析（R、L、C、独立源与开关）。交流源按峰值、0° 相位处理；暂态分析及其他求解方法仍可后续扩展。此工具用于学习与演示，请自行核对关键工程结果。</p>
+      <p class="note">教学原型 · 支持直流工作点、交流相量与扫频（R、L、C、独立源与开关）。交流电压源可设置波形、峰值和相位。</p>
     </div>
   </main>
 </div><div class="canvas-overlay" id="canvasOverlay" hidden><div class="canvas-overlay-head"><div><b>放大画布</b><br><span>工作区放大时图形整体缩小，缩回后整张电路按比例适配页面画布。</span></div><button class="btn canvas-overlay-close" id="closeCanvas">完成并缩回</button></div><div id="canvasControls"></div><div class="canvas-stage" id="canvasStage"></div></div><div class="toast" id="toast"></div>
@@ -81,20 +131,47 @@
       <input id="placementValue" type="number" step="any" required aria-describedby="placementError">
       <select id="placementUnit"></select>
     </div>
-    <label id="placementSwitchFields" class="placement-switch" hidden>
-      初始状态
+    <label id="placementSwitchFields" class="placement-select" hidden>
+      <span id="placementSwitchLabel">初始状态</span>
       <select id="placementSwitch">
         <option value="open">断开</option>
         <option value="closed">闭合</option>
       </select>
     </label>
+    <fieldset id="voltageACFields" class="voltage-ac" hidden disabled>
+      <legend>交流电压</legend>
+      <div class="voltage-ac-grid">
+        <label class="voltage-ac-waveform">波形
+          <select id="voltageWaveform">
+            <option value="cos">余弦 cos</option>
+            <option value="sin">正弦 sin</option>
+          </select>
+        </label>
+        <label>峰值 (V)
+          <input id="voltageAmplitude" type="number" min="0" step="any" aria-describedby="voltageACNote">
+        </label>
+        <label>相位 (°)
+          <input id="voltagePhase" type="number" step="any" value="0" required>
+        </label>
+      </div>
+      <p id="voltageACNote" class="note">峰值留空时沿用直流电压。频率在「分析设置」中填写。</p>
+    </fieldset>
+    <label class="placement-select placement-direction">
+      放置方向
+      <select id="placementDirection">
+        <option value="0">0° · a 在左，b 在右</option>
+        <option value="90">90° · a 在上，b 在下</option>
+        <option value="180">180° · a 在右，b 在左</option>
+        <option value="270">270° · a 在下，b 在上</option>
+      </select>
+    </label>
     <p id="placementError" class="placement-error" aria-live="polite" hidden></p>
     <div class="placement-actions">
       <button class="btn" type="button" id="cancelPlacement">取消</button>
-      <button class="btn primary" type="submit">确认放置</button>
+      <button class="btn primary" type="submit" id="savePart">确认放置</button>
     </div>
   </form>
 </dialog>
-<script src="app.js?v=wire-four-directions-1"></script>
+<script src="app.js?v=sine-source-1"></script>
 </body></html>
 
