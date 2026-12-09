@@ -85,6 +85,20 @@
     .placement-error{color:#b42318;margin:8px 0 0;font-size:12px}
     .placement-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
     .placement-actions .btn{min-height:40px}
+    .plot-preview{display:block;width:100%;padding:0;border:0;border-radius:6px;background:transparent;cursor:zoom-in}
+    .plot-preview:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+    .plot-dialog{width:min(1100px,calc(100% - 24px));max-width:none;max-height:calc(100% - 24px);padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink)}
+    .plot-dialog::backdrop{background:#17243777}
+    .plot-dialog-head{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:12px}
+    .plot-dialog-head h2{font-size:18px;margin:0}
+    .plot-dialog-head small,.plot-scroll-hint{color:var(--muted)}
+    .plot-dialog-body{overflow:auto;padding-bottom:4px}
+    .plot-dialog-body .wave-svg{width:100%;min-width:700px;height:auto}
+    .plot-legend{display:flex;flex-wrap:wrap;gap:4px 12px;margin-bottom:8px;font-size:13px}
+    .plot-legend:empty,.plot-scroll-hint{display:none}
+    .plot-legend span{display:inline-flex;align-items:center;gap:5px}
+    .plot-scroll-hint{font-size:12px;margin:5px 0 0}
+    @media(max-width:755px){.plot-scroll-hint{display:block}}
   </style>
   <style>
     .canvas-actions{display:flex;justify-content:flex-end;margin:0 0 8px}.canvas-overlay[hidden]{display:none!important}.canvas-overlay{position:fixed;inset:0;z-index:1000;background:var(--bg);padding:14px;display:flex;flex-direction:column;gap:10px}.canvas-overlay-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.canvas-overlay-head b{font-size:15px}.canvas-overlay-head span{color:var(--muted);font-size:12px}.canvas-stage{display:flex;flex:1;min-height:0}.canvas-stage .circuit-board{height:auto;min-height:240px;flex:1;background-color:white}.canvas-overlay-close{white-space:nowrap}@media(max-width:620px){.canvas-overlay{padding:8px}.canvas-overlay-head{align-items:flex-start}.canvas-overlay-head span{font-size:11px}.canvas-stage .circuit-board{min-height:180px}}
@@ -188,6 +202,15 @@
     </div>
   </form>
 </dialog>
-<script src="app.js?v=source-mode-1"></script>
+<dialog id="plotDialog" class="plot-dialog" aria-labelledby="plotDialogTitle">
+  <div class="plot-dialog-head">
+    <div><h2 id="plotDialogTitle"></h2><small id="plotDialogCaption"></small></div>
+    <button class="btn" type="button" id="closePlotDialog" autofocus>关闭</button>
+  </div>
+  <div id="plotDialogLegend" class="plot-legend"></div>
+  <div class="plot-dialog-body" id="plotDialogBody" tabindex="0" role="region" aria-label="放大图表"></div>
+  <p class="plot-scroll-hint">左右滑动查看完整图形</p>
+</dialog>
+<script src="app.js?v=plot-zoom-1"></script>
 </body></html>
 

@@ -1295,9 +1295,29 @@ function chartMarkup(series, {xMin,xMax,yMin,yMax,xTicks,xName,yName,reference})
     return `<path d="${segments.join(' ')}" fill="none" stroke="${color}" stroke-width="2.5"/>`;
   }).join('');
   const marker = reference === undefined ? '' : `<line x1="${left}" y1="${ypos(reference)}" x2="${left+width}" y2="${ypos(reference)}" class="wave-reference"/>`;
-  return `<svg class="wave-svg" viewBox="0 0 700 205" role="img" aria-label="${yName}">${axis}${grid}${marker}${traces}
+  return `<button class="plot-preview" type="button" aria-haspopup="dialog" aria-label="放大${yName}图" title="点击放大">
+    <svg class="wave-svg" viewBox="0 0 700 205" role="img" aria-label="${yName}">${axis}${grid}${marker}${traces}
     <text x="9" y="12" class="wave-label">${yName}</text>
-    <text x="${left+width/2}" y="201" text-anchor="middle" class="wave-label">${xName}</text></svg>`;
+    <text x="${left+width/2}" y="201" text-anchor="middle" class="wave-label">${xName}</text></svg>
+  </button>`;
+}
+
+function showEnlargedPlot(button) {
+  const chart = button.querySelector('svg');
+  $('#plotDialogTitle').textContent = chart.getAttribute('aria-label');
+  $('#plotDialogCaption').textContent = $('#plotCaption').textContent;
+  const legend = [...$('#waveChoices').querySelectorAll('input:checked')].map(input => {
+    const label = input.parentElement.cloneNode(true);
+    label.querySelector('input').remove();
+    const entry = document.createElement('span');
+    entry.append(...label.childNodes);
+    return entry;
+  });
+  $('#plotDialogLegend').replaceChildren(...legend);
+  const body = $('#plotDialogBody');
+  body.replaceChildren(chart.cloneNode(true));
+  $('#plotDialog').showModal();
+  body.scrollLeft = 0;
 }
 
 function renderWaveform() {
@@ -1579,7 +1599,7 @@ $('#placementDialog').addEventListener('cancel', event => {
   closePartDialog(false);
 });
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || $('#placementDialog').open) return;
+  if (event.key !== 'Escape' || $('#placementDialog').open || $('#plotDialog').open) return;
   if (state.probing) {
     state.probing = false;
     renderCircuit();
@@ -1618,6 +1638,12 @@ $('#probeToggle').addEventListener('click', () => {
 $('#waveChoices').addEventListener('change', event => {
   if (state.last && event.target instanceof HTMLInputElement) toggleProbe(event.target.value);
 });
+$('#wavePlot').addEventListener('click', event => {
+  const button = event.target.closest('.plot-preview');
+  if (button) showEnlargedPlot(button);
+});
+$('#closePlotDialog').addEventListener('click', () => $('#plotDialog').close());
+$('#plotDialog').addEventListener('close', () => $('#plotDialogBody').replaceChildren());
 $('#saveCircuit').addEventListener('click', saveCircuitFile);
 $('#openCircuit').addEventListener('click', () => $('#circuitFile').click());
 $('#circuitFile').addEventListener('change', async event => {
