@@ -201,7 +201,7 @@ function renderCustomCircuit(){
   board.classList.toggle('connect-mode', state.drawMode === 'wire' || !!state.wireDraft);
   board.classList.toggle('node-mode', ['place', 'junction', 'ground'].includes(state.drawMode));
   const hints = {
-    place: '点画布放置' + labels[$('#drawType').value] + '，再设置参数',
+    place: '点画布放置' + labels[$('#drawType').value] + '，弹窗中填写参数并选择方向',
     wire: '点端子、接点或导线开始接线',
     junction: '点击画布放置分支接点',
     ground: '点击画布放置或移动 GND',
@@ -788,13 +788,18 @@ function openPartDialog(part, isNew = false) {
   updateParameterFields();
   if (isNew) renderCustomCircuit();
   dialog.showModal();
+  dialog.scrollTop = 0;
+  if (isNew) {
+    $('#placementTitle').focus({preventScroll:true});
+    return;
+  }
   if (isSwitch) $('#placementSwitch').focus();
   else if (isVoltage && $('#voltageModeAC').checked) {
     $('#voltageFrequency').focus();
     $('#voltageFrequency').select();
   } else {
     input.focus();
-    if (!isNew || isVoltage) input.select();
+    input.select();
   }
 }
 
